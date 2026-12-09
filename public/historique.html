@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Historique</title>
+  <style>
+    :root {
+      --bg: #10161d;
+      --card: #1b2430;
+      --text: #edf2f7;
+      --muted: #8ea0b5;
+      --soft: #273445;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      color: var(--text);
+      background: var(--bg);
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 22px 28px 0;
+    }
+    h1 { margin: 0; font-size: 28px; font-weight: 650; }
+    nav { display: flex; gap: 8px; }
+    nav a {
+      color: var(--text);
+      text-decoration: none;
+      background: var(--soft);
+      border-radius: 999px;
+      padding: 8px 14px;
+      font-weight: 650;
+    }
+    nav a.ici { background: #e2b340; color: #1b1404; }
+    main { max-width: 860px; margin: 0 auto; padding: 28px 20px 48px; }
+    .carte { background: var(--card); border-radius: 16px; padding: 8px 20px 12px; }
+    ul { list-style: none; margin: 0; padding: 0; }
+    li {
+      display: grid;
+      grid-template-columns: 170px 1fr;
+      gap: 16px;
+      padding: 14px 0;
+      border-top: 1px solid rgba(255,255,255,.08);
+    }
+    li:first-child { border-top: 0; }
+    time { color: var(--muted); font-variant-numeric: tabular-nums; }
+    p { margin: 4px 0 0; color: var(--muted); }
+    .vide { color: var(--muted); }
+    @media (max-width: 700px) {
+      header { flex-direction: column; align-items: flex-start; gap: 12px; }
+      li { grid-template-columns: 1fr; gap: 4px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Historique</h1>
+    <nav>
+      <a href="/">Télécommande</a>
+      <a class="ici" href="/historique.html">Historique</a>
+    </nav>
+  </header>
+  <main>
+    <section class="carte">
+      <ul id="liste"><li class="vide">Chargement…</li></ul>
+    </section>
+  </main>
+  <script>
+    const TOUCHES = {
+      FF30CF: "Lampe allumée",
+      FF18E7: "Lampe éteinte",
+      FF7A85: "Relais activé",
+      FF10EF: "Relais coupé",
+      FF38C7: "Volet ouvert",
+      FF5AA5: "Volet fermé",
+      FF42BD: "Buzzer"
+    };
+
+    function actionTexte(d) {
+      if (d.action === "lampe") return d.valeur ? "Lampe allumée" : "Lampe éteinte";
+      if (d.action === "relais") return d.valeur ? "Relais activé" : "Relais coupé";
+      if (d.action === "servo") return Number(d.angle) ? "Volet ouvert" : "Volet fermé";
+      if (d.action === "buzzer") return "Buzzer déclenché";
+      return d.action || "";
+    }
+
+    function decrire(ligne) {
+      const d = ligne.donnees || {};
+      if (ligne.type === "commande_ir") {
+        return ["Télécommande " + (d.code || ""), TOUCHES[d.code] || "Touche non reconnue"];
+      }
+      if (ligne.type === "commande_web") return ["Commande directe", actionTexte(d)];
+      if (ligne.type === "auto_lumiere") return ["Automatique", "Lumière faible (" + d.ldr + "), lampe allumée"];
+      if (ligne.type === "etat") {
+        return ["Retour des actionneurs", "Lampe " + (d.lampe ? "ON" : "OFF") + " · Relais " + (d.relais ? "ON" : "OFF") + " · Volet " + d.servo + "°"];
+      }
+      return [ligne.type, ""];
+    }
+
+    async function charger() {
+      const lignes = await (await fetch("/historique")).json();
+      const liste = document.getElementById("liste");
+      liste.innerHTML = lignes.length
+        ? lignes.map((l) => {
+            const [titre, detail] = decrire(l);
+            return "<li><time>" + l.date_evt + "</time><div><strong>" + titre + "</strong><p>" + detail + "</p></div></li>";
+          }).join("")
+        : "<li class='vide'>Aucune commande pour l'instant.</li>";
+    }
+    charger();
+    setInterval(charger, 1000);
+  </script>
+</body>
+</html>

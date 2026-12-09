@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Télécommande</title>
+  <style>
+    :root {
+      --bg: #10161d;
+      --card: #1b2430;
+      --text: #edf2f7;
+      --muted: #8ea0b5;
+      --on: #3dd68c;
+      --off: #f07178;
+      --soft: #273445;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(800px 420px at 50% 20%, rgba(226, 179, 64, 0.08), transparent 60%),
+        var(--bg);
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 22px 28px 0;
+    }
+    h1 { margin: 0; font-size: 28px; font-weight: 650; }
+    nav { display: flex; gap: 8px; }
+    nav a {
+      color: var(--text);
+      text-decoration: none;
+      background: var(--soft);
+      border-radius: 999px;
+      padding: 8px 14px;
+      font-weight: 650;
+    }
+    nav a.ici { background: #e2b340; color: #1b1404; }
+    .layout {
+      display: grid;
+      grid-template-columns: 1fr 280px;
+      gap: 12px;
+      align-items: center;
+      min-height: calc(100vh - 80px);
+      padding: 12px 28px 32px;
+    }
+    .scene {
+      perspective: 1100px;
+      min-height: 640px;
+      display: grid;
+      place-items: center;
+      cursor: grab;
+    }
+    .scene:active { cursor: grabbing; }
+    .remote {
+      width: 240px;
+      height: 520px;
+      position: relative;
+      transform-style: preserve-3d;
+    }
+    .side { position: absolute; backface-visibility: hidden; }
+    .front, .back { width: 240px; height: 520px; border-radius: 42px; }
+    .front {
+      background: linear-gradient(180deg, #4a535f, #2c333c 18%, #242a32);
+      transform: translateZ(22px);
+      padding: 22px 20px 26px;
+      box-shadow: inset 0 1px 0 rgba(255,255,255,.25);
+      display: flex;
+      flex-direction: column;
+    }
+    .back {
+      background: linear-gradient(180deg, #2a3038, #161b21);
+      transform: rotateY(180deg) translateZ(22px);
+      border-radius: 42px;
+    }
+    .left, .right { width: 44px; height: 520px; top: 0; background: #1c222a; }
+    .left { left: 0; transform-origin: left center; transform: rotateY(-90deg); }
+    .right { right: 0; transform-origin: right center; transform: rotateY(90deg); }
+    .top, .bottom { width: 240px; height: 44px; left: 0; background: #303843; }
+    .top { top: 0; transform-origin: top center; transform: rotateX(90deg); }
+    .bottom { bottom: 0; transform-origin: bottom center; transform: rotateX(-90deg); background: #15191e; }
+    .fenetre {
+      height: 54px;
+      border-radius: 16px;
+      background: #0d1116;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      margin-bottom: 22px;
+    }
+    .led {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #3a1a1a;
+      box-shadow: inset 0 0 4px #000;
+    }
+    .led.flash {
+      background: #ff4d4d;
+      box-shadow: 0 0 16px 6px rgba(255, 60, 60, .85);
+    }
+    .fenetre span { color: #6d7886; font-size: 12px; letter-spacing: .16em; }
+    .touches {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      flex: 1;
+    }
+    button {
+      border: 0;
+      border-radius: 18px;
+      background: linear-gradient(#3c4652, #2a323b);
+      color: white;
+      font: inherit;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 8px 0 #15191e, 0 10px 16px rgba(0,0,0,.35);
+      transform: translateY(0);
+      transition: transform .06s linear, box-shadow .06s linear;
+    }
+    button span { display: block; font-size: 12px; font-weight: 600; color: #c5d0dc; margin-top: 4px; }
+    button strong { font-size: 20px; }
+    button:active {
+      transform: translateY(6px);
+      box-shadow: 0 2px 0 #15191e;
+    }
+    button.large { grid-column: 1 / -1; }
+    .etat {
+      background: var(--card);
+      border-radius: 16px;
+      padding: 18px;
+    }
+    .etat h2 { margin: 0 0 14px; font-size: 15px; color: var(--muted); }
+    .ligne { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,.08); }
+    .aide { margin: 14px 0 0; color: var(--muted); font-size: 14px; }
+    @media (max-width: 800px) {
+      .layout { grid-template-columns: 1fr; }
+      header { flex-direction: column; align-items: flex-start; gap: 12px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Télécommande</h1>
+    <nav>
+      <a class="ici" href="/">Télécommande</a>
+      <a href="/historique.html">Historique</a>
+    </nav>
+  </header>
+
+  <div class="layout">
+    <div class="scene" id="scene">
+      <div class="remote" id="remote">
+        <div class="side front">
+          <div class="fenetre"><i class="led" id="led"></i><span>IR</span></div>
+          <div class="touches">
+            <button data-code="FF30CF"><strong>1</strong><span>Lampe ON</span></button>
+            <button data-code="FF18E7"><strong>2</strong><span>Lampe OFF</span></button>
+            <button data-code="FF7A85"><strong>3</strong><span>Relais ON</span></button>
+            <button data-code="FF10EF"><strong>4</strong><span>Relais OFF</span></button>
+            <button data-code="FF38C7"><strong>5</strong><span>Volet ouvert</span></button>
+            <button data-code="FF5AA5"><strong>6</strong><span>Volet fermé</span></button>
+            <button class="large" data-code="FF42BD"><strong>7</strong><span>Buzzer</span></button>
+          </div>
+        </div>
+        <div class="side back"></div>
+        <div class="side left"></div>
+        <div class="side right"></div>
+        <div class="side top"></div>
+        <div class="side bottom"></div>
+      </div>
+    </div>
+
+    <aside class="etat">
+      <h2>État des appareils</h2>
+      <div class="ligne">Lampe <strong id="lampe">--</strong></div>
+      <div class="ligne">Relais <strong id="relais">--</strong></div>
+      <div class="ligne">Volet <strong id="servo">--</strong></div>
+      <div class="ligne">Dernière touche <strong id="code">--</strong></div>
+      <p class="aide">Clique une touche. Glisse à côté de la télécommande pour la tourner.</p>
+    </aside>
+  </div>
+
+  <script>
+    const remote = document.getElementById("remote");
+    const scene = document.getElementById("scene");
+    const led = document.getElementById("led");
+    let rx = 14, ry = -28, drag = null;
+
+    function poser() {
+      remote.style.transform = "rotateX(" + rx + "deg) rotateY(" + ry + "deg)";
+    }
+    poser();
+
+    scene.addEventListener("pointerdown", (e) => {
+      if (e.target.closest("button")) return;
+      drag = { x: e.clientX, y: e.clientY, rx, ry };
+    });
+    window.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      ry = drag.ry + (e.clientX - drag.x) * 0.4;
+      rx = Math.max(-20, Math.min(40, drag.rx + (e.clientY - drag.y) * -0.25));
+      poser();
+    });
+    window.addEventListener("pointerup", () => { drag = null; });
+
+    document.querySelectorAll("button[data-code]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        led.classList.add("flash");
+        setTimeout(() => led.classList.remove("flash"), 280);
+        await fetch("/ir", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code: btn.dataset.code }),
+        });
+        actualiser();
+      });
+    });
+
+    async function actualiser() {
+      const etat = await (await fetch("/etat")).json();
+      document.getElementById("lampe").textContent = etat.lampe ? "ON" : "OFF";
+      document.getElementById("relais").textContent = etat.relais ? "ON" : "OFF";
+      document.getElementById("servo").textContent = (etat.servo ?? 0) + "°";
+      document.getElementById("code").textContent = etat.dernierCode || "--";
+    }
+    actualiser();
+    setInterval(actualiser, 1000);
+  </script>
+</body>
+</html>
