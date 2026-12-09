@@ -23,17 +23,35 @@ const TABLE_IR = {
   FF42BD: { action: "buzzer" },
 };
 
-const dataDir = path.join(__dirname, "data");
-fs.mkdirSync(dataDir, { recursive: true });
-const db = new DatabaseSync(path.join(dataDir, "iot_ir.sqlite"));
-db.exec(`
-  CREATE TABLE IF NOT EXISTS evenements (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    type TEXT NOT NULL,
-    donnees TEXT NOT NULL,
-    date_evt TEXT DEFAULT CURRENT_TIMESTAMP
-  )
-`);
+const clePath = path.join(__dirname, "firebase-cle.json");
+let cloud = null;
+let db = null;
+
+if (fs.existsSync(clePath)) {
+  const { initializeApp, cert } = require("firebase-admin/app");
+  const { getDatabase } = require("firebase-admin/database");
+  const cle = JSON.parse(fs.readFileSync(clePath, "utf8"));
+  const urlPath = path.join(__dirname, "firebase-url.txt");
+  const databaseURL = fs.existsSync(urlPath)
+    ? fs.readFileSync(urlPath, "utf8").trim()
+    : "https://miot-eb044-default-rtdb.europe-west1.firebasedatabase.app";
+  initializeApp({ credential: cert(cle), databaseURL });
+  cloud = getDatabase().ref("projet11/evenements");
+  console.log("Base cloud Realtime Database : " + databaseURL);
+} else {
+  const dataDir = path.join(__dirname, "data");
+  fs.mkdirSync(dataDir, { recursive: true });
+  db = new DatabaseSync(path.join(dataDir, "iot_ir.sqlite"));
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS evenements (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      type TEXT NOT NULL,
+      donnees TEXT NOT NULL,
+      date_evt TEXT DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+  console.log("Base locale. Ajoute firebase-cle.json pour passer sur Firebase.");
+}
 
 const etat = {
   ldr: null,
@@ -43,14 +61,31 @@ const etat = {
   dernierCode: null,
 };
 
-function sauver(type, donnees) {
+function maintenant() {
+  return new Date().toISOString().slice(0, 19).replace("T", " ");
+}
+
+async function sauver(type, donnees) {
+  if (cloud) {
+    await cloud.push({ type, donnees, date_evt: maintenant() });
+    return;
+  }
   db.prepare("INSERT INTO evenements (type, donnees) VALUES (?, ?)").run(
     type,
     JSON.stringify(donnees)
   );
 }
 
-function historique() {
+async function historique() {
+  if (cloud) {
+    const snap = await cloud.orderByKey().limitToLast(30).get();
+    const lignes = [];
+    snap.forEach((enfant) => {
+      const row = enfant.val();
+      lignes.push({ id: enfant.key, type: row.type, donnees: row.donnees, date_evt: row.date_evt });
+    });
+    return lignes.reverse();
+  }
   return db
     .prepare(
       "SELECT id, type, donnees, date_evt FROM evenements ORDER BY id DESC LIMIT 30"
@@ -95,7 +130,7 @@ async function main() {
     console.log("Cerveau abonne aux topics des deux ESP32");
   });
 
-  client.on("message", (topic, msg) => {
+  client.on("message", async (topic, msg) => {
     let data;
     try {
       data = JSON.parse(msg.toString());
@@ -108,7 +143,7 @@ async function main() {
       etat.ldr = Number(data.ldr);
       if (etat.ldr > SEUIL_SOMBRE && !etat.lampe) {
         ordonner({ action: "lampe", valeur: true });
-        sauver("auto_lumiere", { ldr: etat.ldr });
+        await sauver("auto_lumiere", { ldr: etat.ldr });
       }
     }
 
@@ -117,7 +152,7 @@ async function main() {
       etat.dernierCode = code;
       const cmd = TABLE_IR[code];
       if (cmd) ordonner(cmd);
-      sauver("commande_ir", {
+      await sauver("commande_ir", {
         code,
         action: cmd ? cmd.action : "inconnue",
       });
@@ -128,7 +163,7 @@ async function main() {
       if ("lampe" in data) etat.lampe = Boolean(data.lampe);
       if ("relais" in data) etat.relais = Boolean(data.relais);
       if ("servo" in data) etat.servo = Number(data.servo);
-      sauver("etat", data);
+      await sauver("etat", data);
     }
   });
 
@@ -138,13 +173,15 @@ async function main() {
 
   app.get("/etat", (req, res) => res.json(etat));
 
-  app.get("/historique", (req, res) => res.json(historique()));
+  app.get("/historique", async (req, res) => {
+    res.json(await historique());
+  });
 
-  app.post("/commande", (req, res) => {
+  app.post("/commande", async (req, res) => {
     const cmd = req.body || {};
     if (!cmd.action) return res.status(400).json({ ok: false });
     ordonner(cmd);
-    sauver("commande_web", cmd);
+    await sauver("commande_web", cmd);
     res.json({ ok: true });
   });
 

@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tableau de bord</title>
+  <style>
+    :root {
+      --bg: #10161d;
+      --card: #1b2430;
+      --text: #edf2f7;
+      --muted: #8ea0b5;
+      --accent: #e2b340;
+      --on: #3dd68c;
+      --off: #f07178;
+      --soft: #273445;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      color: var(--text);
+      background: var(--bg);
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      padding: 22px 28px 0;
+    }
+    h1 { margin: 0; font-size: 28px; font-weight: 650; }
+    nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    nav a {
+      color: var(--text);
+      text-decoration: none;
+      background: var(--soft);
+      border-radius: 999px;
+      padding: 8px 14px;
+      font-weight: 650;
+    }
+    nav a.ici { background: var(--accent); color: #1b1404; }
+    main { max-width: 1100px; margin: 0 auto; padding: 28px 20px 48px; }
+    .intro { margin: 0 0 18px; color: var(--muted); }
+    .lien { color: var(--on); font-weight: 650; }
+    .lien.hors { color: var(--off); }
+    .grille {
+      display: grid;
+      grid-template-columns: 1fr 1.2fr;
+      gap: 16px;
+    }
+    .carte { background: var(--card); border-radius: 16px; padding: 20px; }
+    h2 { margin: 0 0 14px; font-size: 15px; color: var(--muted); font-weight: 650; }
+    .valeur { margin: 0; font-size: 42px; font-weight: 700; }
+    .barre { height: 8px; margin: 14px 0 8px; border-radius: 99px; background: var(--soft); overflow: hidden; }
+    .barre span { display: block; height: 100%; width: 0; background: var(--accent); }
+    .seuil { margin: 0; color: var(--muted); font-size: 14px; }
+    .ligne {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 0;
+      border-bottom: 1px solid rgba(255,255,255,.08);
+    }
+    .pill {
+      min-width: 58px;
+      text-align: center;
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 12px;
+      font-weight: 700;
+      background: var(--soft);
+    }
+    .pill.on { background: var(--on); color: #062015; }
+    .pill.off { background: var(--off); color: #2a0c10; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+    button {
+      border: 0;
+      border-radius: 10px;
+      padding: 9px 12px;
+      font: inherit;
+      font-size: 14px;
+      font-weight: 650;
+      cursor: pointer;
+      color: var(--text);
+      background: var(--soft);
+    }
+    button:hover { filter: brightness(1.12); }
+    button.on { background: var(--on); color: #062015; }
+    button.off { background: var(--off); color: #2a0c10; }
+    .code { margin: 0; font-size: 32px; font-weight: 700; letter-spacing: .04em; }
+    .sens { margin: 8px 0 0; color: var(--muted); }
+    ul { list-style: none; margin: 0; padding: 0; }
+    li {
+      display: grid;
+      grid-template-columns: 150px 1fr;
+      gap: 12px;
+      padding: 10px 0;
+      border-top: 1px solid rgba(255,255,255,.08);
+    }
+    time { color: var(--muted); font-variant-numeric: tabular-nums; }
+    li p { margin: 3px 0 0; color: var(--muted); }
+    .large { grid-column: 1 / -1; }
+    @media (max-width: 800px) {
+      header { flex-direction: column; align-items: flex-start; }
+      .grille { grid-template-columns: 1fr; }
+      li { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Tableau de bord</h1>
+    <nav>
+      <a href="/">Télécommande</a>
+      <a class="ici" href="/dashboard.html">Tableau de bord</a>
+      <a href="/historique.html">Historique</a>
+    </nav>
+  </header>
+  <main>
+    <p class="intro">État en direct, commandes et derniers événements. <span id="lien" class="lien">Connexion…</span></p>
+    <div class="grille">
+      <section class="carte">
+        <h2>Luminosité</h2>
+        <p class="valeur" id="ldr">--</p>
+        <div class="barre"><span id="jauge"></span></div>
+        <p class="seuil" id="lecture">En attente d'une mesure. Seuil sombre : 2500</p>
+      </section>
+      <section class="carte">
+        <h2>Appareils</h2>
+        <div class="ligne">Lampe <strong id="lampe" class="pill">--</strong></div>
+        <div class="ligne">Relais <strong id="relais" class="pill">--</strong></div>
+        <div class="ligne">Volet <strong id="servo">--</strong></div>
+        <div class="actions">
+          <button class="on" data-code="FF30CF">Lampe ON</button>
+          <button class="off" data-code="FF18E7">Lampe OFF</button>
+          <button class="on" data-code="FF7A85">Relais ON</button>
+          <button class="off" data-code="FF10EF">Relais OFF</button>
+          <button data-code="FF38C7">Volet ouvert</button>
+          <button data-code="FF5AA5">Volet fermé</button>
+          <button data-code="FF42BD">Buzzer</button>
+        </div>
+      </section>
+      <section class="carte">
+        <h2>Dernière touche</h2>
+        <p class="code" id="code">--</p>
+        <p class="sens" id="sens">Aucune touche reçue</p>
+      </section>
+      <section class="carte">
+        <h2>Derniers événements</h2>
+        <ul id="liste"><li>Chargement…</li></ul>
+      </section>
+    </div>
+  </main>
+  <script>
+    const SEUIL = 2500;
+    const TOUCHES = {
+      FF30CF: "Lampe allumée",
+      FF18E7: "Lampe éteinte",
+      FF7A85: "Relais activé",
+      FF10EF: "Relais coupé",
+      FF38C7: "Volet ouvert",
+      FF5AA5: "Volet fermé",
+      FF42BD: "Buzzer"
+    };
+
+    function pill(id, actif) {
+      const el = document.getElementById(id);
+      el.textContent = actif ? "ON" : "OFF";
+      el.className = "pill " + (actif ? "on" : "off");
+    }
+
+    function decrire(ligne) {
+      const d = ligne.donnees || {};
+      if (ligne.type === "commande_ir") return ["Télécommande " + (d.code || ""), TOUCHES[d.code] || "Touche non reconnue"];
+      if (ligne.type === "auto_lumiere") return ["Automatique", "Lumière faible (" + d.ldr + ")"];
+      if (ligne.type === "etat") return ["Actionneurs", "Lampe " + (d.lampe ? "ON" : "OFF") + " · Volet " + d.servo + "°"];
+      if (ligne.type === "commande_web") return ["Commande directe", d.action || ""];
+      return [ligne.type, ""];
+    }
+
+    document.querySelectorAll("button[data-code]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        await fetch("/ir", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code: btn.dataset.code })
+        });
+        actualiser();
+      });
+    });
+
+    async function actualiser() {
+      const lien = document.getElementById("lien");
+      try {
+        const etat = await (await fetch("/etat")).json();
+        lien.textContent = "Connecté";
+        lien.className = "lien";
+        const ldr = etat.ldr;
+        document.getElementById("ldr").textContent = ldr ?? "--";
+        document.getElementById("jauge").style.width = ldr == null ? "0" : Math.min(100, Math.round(ldr / 4095 * 100)) + "%";
+        document.getElementById("lecture").textContent = ldr == null
+          ? "En attente d'une mesure. Seuil sombre : " + SEUIL
+          : (ldr > SEUIL ? "Pièce sombre : la lampe peut s'allumer seule." : "Lumière suffisante. Seuil sombre : " + SEUIL);
+        pill("lampe", etat.lampe);
+        pill("relais", etat.relais);
+        document.getElementById("servo").textContent = (etat.servo ?? 0) + "°";
+        document.getElementById("code").textContent = etat.dernierCode || "--";
+        document.getElementById("sens").textContent = etat.dernierCode
+          ? (TOUCHES[etat.dernierCode] || "Touche non reconnue")
+          : "Aucune touche reçue";
+
+        const lignes = await (await fetch("/historique")).json();
+        const liste = document.getElementById("liste");
+        liste.innerHTML = lignes.slice(0, 6).map((l) => {
+          const [titre, detail] = decrire(l);
+          return "<li><time>" + l.date_evt + "</time><div><strong>" + titre + "</strong><p>" + detail + "</p></div></li>";
+        }).join("") || "<li>Aucun événement.</li>";
+      } catch {
+        lien.textContent = "Hors ligne";
+        lien.className = "lien hors";
+      }
+    }
+    actualiser();
+    setInterval(actualiser, 1000);
+  </script>
+</body>
+</html>

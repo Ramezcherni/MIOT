@@ -138,6 +138,8 @@
     }
     .etat h2 { margin: 0 0 14px; font-size: 15px; color: var(--muted); }
     .ligne { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,.08); }
+    .explication { margin: 14px 28px 0; color: var(--muted); max-width: 760px; line-height: 1.45; }
+    .explication strong { color: var(--text); font-weight: 650; }
     .aide { margin: 14px 0 0; color: var(--muted); font-size: 14px; }
     @media (max-width: 800px) {
       .layout { grid-template-columns: 1fr; }
@@ -150,9 +152,11 @@
     <h1>Télécommande</h1>
     <nav>
       <a class="ici" href="/">Télécommande</a>
+      <a href="/dashboard.html">Tableau de bord</a>
       <a href="/historique.html">Historique</a>
     </nav>
   </header>
+  <p class="explication">Appuyez sur une touche : le panneau de droite confirme tout de suite. <strong>1</strong> allume la lampe, <strong>2</strong> l'éteint. <strong>3</strong> active le relais, <strong>4</strong> le coupe. <strong>5</strong> ouvre le volet, <strong>6</strong> le ferme. <strong>7</strong> déclenche le buzzer. Glissez à côté du boîtier pour le tourner. Les mêmes résultats sont sur le tableau de bord et dans l'historique.</p>
 
   <div class="layout">
     <div class="scene" id="scene">
