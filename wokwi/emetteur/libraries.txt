@@ -1,0 +1,4 @@
+IRremoteESP8266
+PubSubClient
+Adafruit GFX Library
+Adafruit SSD1306

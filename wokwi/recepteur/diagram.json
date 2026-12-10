@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "author": "Ramezcherni",
+  "editor": "wokwi",
+  "parts": [
+    { "type": "wokwi-esp32-devkit-v1", "id": "esp", "top": 0, "left": 0, "attrs": {} },
+    {
+      "type": "wokwi-rgb-led",
+      "id": "rgb1",
+      "top": -160,
+      "left": 220,
+      "attrs": { "common": "cathode" }
+    },
+    { "type": "wokwi-buzzer", "id": "bz1", "top": 40, "left": 250, "attrs": {} },
+    { "type": "wokwi-relay-module", "id": "relay1", "top": 160, "left": -20, "attrs": {} },
+    { "type": "wokwi-servo", "id": "servo1", "top": -20, "left": -200, "attrs": {} }
+  ],
+  "connections": [
+    [ "esp:TX0", "$serialMonitor:RX", "", [] ],
+    [ "esp:RX0", "$serialMonitor:TX", "", [] ],
+    [ "rgb1:COM", "esp:GND.1", "black", [] ],
+    [ "rgb1:R", "esp:D25", "red", [] ],
+    [ "rgb1:G", "esp:D26", "green", [] ],
+    [ "rgb1:B", "esp:D27", "blue", [] ],
+    [ "bz1:1", "esp:D13", "orange", [] ],
+    [ "bz1:2", "esp:GND.1", "black", [] ],
+    [ "relay1:VCC", "esp:VIN", "red", [] ],
+    [ "relay1:GND", "esp:GND.2", "black", [] ],
+    [ "relay1:IN", "esp:D18", "green", [] ],
+    [ "servo1:V+", "esp:VIN", "red", [] ],
+    [ "servo1:GND", "esp:GND.2", "black", [] ],
+    [ "servo1:PWM", "esp:D14", "orange", [] ]
+  ],
+  "dependencies": {}
+}
