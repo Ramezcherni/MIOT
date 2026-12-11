@@ -23,34 +23,86 @@ const TABLE_IR = {
   FF42BD: { action: "buzzer" },
 };
 
-const clePath = path.join(__dirname, "firebase-cle.json");
-let cloud = null;
-let db = null;
+// Cle de service Firebase : FIREBASE_CLE, puis firebase-cle.json,
+// puis n'importe quel fichier *firebase-adminsdk*.json du dossier.
+function trouverCle() {
+  if (process.env.FIREBASE_CLE) return path.resolve(process.env.FIREBASE_CLE);
+  const parDefaut = path.join(__dirname, "firebase-cle.json");
+  if (fs.existsSync(parDefaut)) return parDefaut;
+  const candidat = fs
+    .readdirSync(__dirname)
+    .filter((f) => /firebase-adminsdk.*\.json$/i.test(f))
+    .map((f) => path.join(__dirname, f))
+    .find((f) => fs.statSync(f).isFile());
+  return candidat || null;
+}
 
-if (fs.existsSync(clePath)) {
+// URL de la Realtime Database : FIREBASE_URL, puis firebase-url.txt,
+// sinon deduite du project_id de la cle.
+function trouverUrl(cle) {
+  if (process.env.FIREBASE_URL) return process.env.FIREBASE_URL.trim();
+  const urlPath = path.join(__dirname, "firebase-url.txt");
+  if (fs.existsSync(urlPath)) return fs.readFileSync(urlPath, "utf8").trim();
+  return "https://" + cle.project_id + "-default-rtdb.europe-west1.firebasedatabase.app";
+}
+
+// Chemin dans la Realtime Database : FIREBASE_PATH, puis firebase-path.txt,
+// sinon projet11/evenements.
+function trouverCheminBase() {
+  let brut = process.env.FIREBASE_PATH;
+  if (!brut) {
+    const p = path.join(__dirname, "firebase-path.txt");
+    if (fs.existsSync(p)) brut = fs.readFileSync(p, "utf8").trim();
+  }
+  return String(brut || "projet11/evenements")
+    .split("/")
+    .filter(Boolean)
+    .join("/");
+}
+
+// Broker MQTT : MQTT_URL, puis mqtt-url.txt, sinon le broker local Aedes.
+// Un fichier mqtt-url.txt pointant vers HiveMQ rend les cartes Wokwi joignables.
+function trouverMqttUrl() {
+  if (process.env.MQTT_URL) return process.env.MQTT_URL.trim();
+  const p = path.join(__dirname, "mqtt-url.txt");
+  if (fs.existsSync(p)) return fs.readFileSync(p, "utf8").trim();
+  return "mqtt://127.0.0.1:" + MQTT_PORT;
+}
+
+const MQTT_URL = trouverMqttUrl();
+const BROKER_LOCAL = /^(mqtt:\/\/)?(127\.0\.0\.1|localhost)(:\d+)?\/?$/.test(MQTT_URL);
+
+const clePath = trouverCle();
+const cheminBase = trouverCheminBase();
+let cloud = null;
+let cloudBase = cheminBase;
+let stockage = "locale";
+
+// La base locale existe toujours : elle sert de secours si Firebase tombe.
+const dataDir = path.join(__dirname, "data");
+fs.mkdirSync(dataDir, { recursive: true });
+const db = new DatabaseSync(path.join(dataDir, "iot_ir.sqlite"));
+db.exec(`
+  CREATE TABLE IF NOT EXISTS evenements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    type TEXT NOT NULL,
+    donnees TEXT NOT NULL,
+    date_evt TEXT DEFAULT CURRENT_TIMESTAMP
+  )
+`);
+
+if (clePath) {
   const { initializeApp, cert } = require("firebase-admin/app");
   const { getDatabase } = require("firebase-admin/database");
   const cle = JSON.parse(fs.readFileSync(clePath, "utf8"));
-  const urlPath = path.join(__dirname, "firebase-url.txt");
-  const databaseURL = fs.existsSync(urlPath)
-    ? fs.readFileSync(urlPath, "utf8").trim()
-    : "https://miot-eb044-default-rtdb.europe-west1.firebasedatabase.app";
+  const databaseURL = trouverUrl(cle);
   initializeApp({ credential: cert(cle), databaseURL });
-  cloud = getDatabase().ref("projet11/evenements");
-  console.log("Base cloud Realtime Database : " + databaseURL);
+  console.log("Cle Firebase : " + path.basename(clePath));
+  cloud = getDatabase().ref(cheminBase);
+  stockage = "firebase";
+  console.log("Base cloud Realtime Database : " + databaseURL + " (chemin " + cheminBase + ")");
 } else {
-  const dataDir = path.join(__dirname, "data");
-  fs.mkdirSync(dataDir, { recursive: true });
-  db = new DatabaseSync(path.join(dataDir, "iot_ir.sqlite"));
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS evenements (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      type TEXT NOT NULL,
-      donnees TEXT NOT NULL,
-      date_evt TEXT DEFAULT CURRENT_TIMESTAMP
-    )
-  `);
-  console.log("Base locale. Ajoute firebase-cle.json pour passer sur Firebase.");
+  console.log("Pas de cle Firebase : base locale uniquement (firebase-cle.json ou *firebase-adminsdk*.json).");
 }
 
 const etat = {
@@ -65,27 +117,43 @@ function maintenant() {
   return new Date().toISOString().slice(0, 19).replace("T", " ");
 }
 
-async function sauver(type, donnees) {
-  if (cloud) {
-    await cloud.push({ type, donnees, date_evt: maintenant() });
-    return;
-  }
+// Firebase peut rester bloque quand le reseau tombe : on borne chaque appel
+// pour pouvoir basculer sur la base locale.
+const DELAI_CLOUD = 4000;
+
+function avecDelai(promesse, ms, nom) {
+  let minuteur;
+  const delai = new Promise((_, rejeter) => {
+    minuteur = setTimeout(() => rejeter(new Error(nom + " : delai depasse")), ms);
+    if (minuteur.unref) minuteur.unref();
+  });
+  return Promise.race([promesse, delai]).finally(() => clearTimeout(minuteur));
+}
+
+function sauverLocal(type, donnees) {
   db.prepare("INSERT INTO evenements (type, donnees) VALUES (?, ?)").run(
     type,
     JSON.stringify(donnees)
   );
 }
 
-async function historique() {
+async function sauver(type, donnees) {
   if (cloud) {
-    const snap = await cloud.orderByKey().limitToLast(30).get();
-    const lignes = [];
-    snap.forEach((enfant) => {
-      const row = enfant.val();
-      lignes.push({ id: enfant.key, type: row.type, donnees: row.donnees, date_evt: row.date_evt });
-    });
-    return lignes.reverse();
+    try {
+      await avecDelai(
+        cloud.push({ type, donnees, date_evt: maintenant() }),
+        DELAI_CLOUD,
+        "ecriture Firebase"
+      );
+      return;
+    } catch (err) {
+      console.warn("Firebase injoignable, evenement garde en local : " + err.message);
+    }
   }
+  sauverLocal(type, donnees);
+}
+
+function historiqueLocal() {
   return db
     .prepare(
       "SELECT id, type, donnees, date_evt FROM evenements ORDER BY id DESC LIMIT 30"
@@ -99,26 +167,68 @@ async function historique() {
     }));
 }
 
+async function historique() {
+  if (cloud) {
+    try {
+      const snap = await avecDelai(
+        cloud.orderByKey().limitToLast(30).get(),
+        DELAI_CLOUD,
+        "lecture Firebase"
+      );
+      const lignes = [];
+      snap.forEach((enfant) => {
+        const row = enfant.val();
+        lignes.push({ id: enfant.key, type: row.type, donnees: row.donnees, date_evt: row.date_evt });
+      });
+      stockage = "firebase";
+      return lignes.reverse();
+    } catch (err) {
+      console.warn("Lecture Firebase impossible, historique local : " + err.message);
+      stockage = "locale";
+    }
+  }
+  return historiqueLocal();
+}
+
 async function main() {
-  const { Aedes } = await import("aedes");
-  const broker = await Aedes.createBroker();
-  const brokerTcp = net.createServer(broker.handle);
+  // Broker local Aedes seulement si MQTT_URL vise la machine :
+  // sinon on se connecte directement au broker distant (HiveMQ).
+  if (BROKER_LOCAL) {
+    const { Aedes } = await import("aedes");
+    const broker = await Aedes.createBroker();
+    const brokerTcp = net.createServer(broker.handle);
 
-  await new Promise((resolve, reject) => {
-    brokerTcp.once("error", reject);
-    brokerTcp.listen(MQTT_PORT, resolve);
+    await new Promise((resolve, reject) => {
+      brokerTcp.once("error", reject);
+      brokerTcp.listen(MQTT_PORT, resolve);
+    });
+    console.log("Broker MQTT local pret sur mqtt://127.0.0.1:" + MQTT_PORT);
+  } else {
+    console.log("Broker MQTT distant : " + MQTT_URL);
+  }
+
+  const client = mqtt.connect(MQTT_URL, {
+    clientId: "cerveau-" + Math.random().toString(16).slice(2, 8),
+    reconnectPeriod: 3000,
   });
-  console.log("Broker MQTT pret sur mqtt://127.0.0.1:" + MQTT_PORT);
 
-  const client = mqtt.connect("mqtt://127.0.0.1:" + MQTT_PORT, {
-    clientId: "cerveau",
-  });
+  client.on("error", (err) => console.warn("MQTT : " + err.message));
+  client.on("reconnect", () => console.log("MQTT : reconnexion a " + MQTT_URL));
+  client.on("offline", () => console.warn("MQTT : hors ligne"));
 
+  // Verifie l'ordre avant de le publier : un angle hors 0-180 bloquerait
+  // le servo, et un angle non numerique ne doit pas partir sur le topic.
   function ordonner(cmd) {
+    if (cmd.action === "servo") {
+      const angle = Number(cmd.angle);
+      if (!Number.isFinite(angle)) return false;
+      cmd = { action: "servo", angle: Math.max(0, Math.min(180, Math.round(angle))) };
+      etat.servo = cmd.angle;
+    }
     if (cmd.action === "lampe") etat.lampe = Boolean(cmd.valeur);
     if (cmd.action === "relais") etat.relais = Boolean(cmd.valeur);
-    if (cmd.action === "servo") etat.servo = Number(cmd.angle);
     client.publish("iot/actionneurs/cmd", JSON.stringify(cmd));
+    return true;
   }
 
   client.on("connect", () => {
@@ -171,7 +281,14 @@ async function main() {
   app.use(express.json());
   app.use(express.static(path.join(__dirname, "public")));
 
-  app.get("/etat", (req, res) => res.json(etat));
+  app.get("/etat", (req, res) =>
+    res.json({
+      ...etat,
+      stockage,
+      cheminBase: cloud ? cloudBase : "data/iot_ir.sqlite",
+      mqtt: MQTT_URL,
+    })
+  );
 
   app.get("/historique", async (req, res) => {
     res.json(await historique());
@@ -180,7 +297,7 @@ async function main() {
   app.post("/commande", async (req, res) => {
     const cmd = req.body || {};
     if (!cmd.action) return res.status(400).json({ ok: false });
-    ordonner(cmd);
+    if (!ordonner(cmd)) return res.status(400).json({ ok: false, erreur: "angle invalide" });
     await sauver("commande_web", cmd);
     res.json({ ok: true });
   });

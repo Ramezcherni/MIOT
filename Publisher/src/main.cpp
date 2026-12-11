@@ -24,6 +24,14 @@ IRrecv irrecv(PIN_IR);
 decode_results results;
 Adafruit_SSD1306 oled(128, 64, &Wire, -1);
 
+// Identifiant unique : sur broker.hivemq.com deux cartes avec le meme
+// clientId se deconnectent l'une l'autre.
+String clientId = "wokwi-emetteur-";
+
+// L'emetteur ne commande rien directement : il publie seulement le code IR
+// sur iot/ir/code. C'est cerveau.js qui traduit et publie sur
+// iot/actionneurs/cmd, que le recepteur ecoute.
+
 void ecran(const String& a, const String& b) {
   oled.clearDisplay();
   oled.setTextSize(1);
@@ -37,7 +45,7 @@ void ecran(const String& a, const String& b) {
 
 void reconnect() {
   while (!mqtt.connected()) {
-    if (mqtt.connect("wokwi-emetteur")) break;
+    if (mqtt.connect(clientId.c_str())) break;
     delay(2000);
   }
 }
@@ -50,6 +58,8 @@ void setup() {
 
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   while (WiFi.status() != WL_CONNECTED) delay(400);
+
+  clientId += WiFi.macAddress();
 
   mqtt.setServer(MQTT_HOST, 1883);
   reconnect();
@@ -66,9 +76,14 @@ void loop() {
       code.replace("0x", "");
       code.toUpperCase();
       String json = "{\"code\":\"" + code + "\"}";
-      mqtt.publish("iot/ir/code", json.c_str());
+      bool envoye = mqtt.publish("iot/ir/code", json.c_str());
+      Serial.println("IR " + code + (envoye ? " publie" : " NON publie"));
+      if (!envoye) {
+        reconnect();  // buffer plein ou connexion perdue : on republie
+        mqtt.publish("iot/ir/code", json.c_str());
+      }
+
       ecran("IR recu", code);
-      Serial.println(code);
     }
     irrecv.resume();
   }

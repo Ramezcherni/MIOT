@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Projet IoT — Tableau de bord</title>
+<style>
+  :root{
+    --bg:#0a0e13; --panel:#111821; --panel2:#16202b; --line:#22303f;
+    --txt:#e7eef6; --muted:#8ea4ba; --accent:#4da3ff;
+    --ok:#35d399; --warn:#ffb454; --bad:#ff5f6d; --violet:#b18cff;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:radial-gradient(1200px 600px at 15% -10%, #17273a 0%, var(--bg) 60%);
+    color:var(--txt); font:15px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif;
+    min-height:100vh;
+  }
+  .mono{font-family:ui-monospace, "Cascadia Code", Consolas, monospace}
+  header{
+    display:flex; flex-wrap:wrap; gap:16px; align-items:center; justify-content:space-between;
+    padding:20px 28px; border-bottom:1px solid var(--line);
+    background:rgba(10,14,19,.7); backdrop-filter:blur(6px); position:sticky; top:0; z-index:10;
+  }
+  .brand{display:flex; gap:14px; align-items:center}
+  .logo{
+    width:42px;height:42px;border-radius:12px; display:grid;place-items:center;
+    background:linear-gradient(140deg,#1d4e86,#4da3ff); color:#04121f; font-size:20px; font-weight:700;
+  }
+  h1{margin:0; font-size:17px; letter-spacing:.2px}
+  .brand p{margin:2px 0 0; color:var(--muted); font-size:12.5px}
+  .statusbar{display:flex; flex-wrap:wrap; gap:8px}
+  .chip{
+    display:inline-flex; align-items:center; gap:8px; padding:7px 12px; border-radius:999px;
+    background:var(--panel); border:1px solid var(--line); font-size:12.5px; color:var(--muted);
+  }
+  .chip b{color:var(--txt); font-weight:600}
+  .dot{width:8px;height:8px;border-radius:50%; background:#4a5a6b; box-shadow:0 0 0 3px rgba(74,90,107,.15)}
+  .dot.ok{background:var(--ok); box-shadow:0 0 0 3px rgba(53,211,153,.18)}
+  .dot.bad{background:var(--bad); box-shadow:0 0 0 3px rgba(255,95,109,.18)}
+  .dot.warn{background:var(--warn); box-shadow:0 0 0 3px rgba(255,180,84,.18)}
+
+  main{padding:22px 28px 48px; max-width:1400px; margin:0 auto}
+  h2{font-size:12px; text-transform:uppercase; letter-spacing:.12em; color:var(--muted); margin:0 0 10px}
+
+  .cards{display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); margin-bottom:22px}
+  .card{
+    background:linear-gradient(180deg, var(--panel2), var(--panel));
+    border:1px solid var(--line); border-radius:16px; padding:18px;
+  }
+  .card .label{color:var(--muted); font-size:12.5px; letter-spacing:.04em}
+  .card .value{font-size:30px; font-weight:650; margin-top:6px; font-variant-numeric:tabular-nums}
+  .card .hint{color:var(--muted); font-size:12px; margin-top:8px}
+  .card.servo{grid-column:span 2; border-color:#2b4d74; box-shadow:inset 0 0 60px rgba(77,163,255,.06)}
+  .servo .value{color:var(--accent)}
+  .servo .value small{font-size:16px; color:var(--muted); font-weight:400}
+  .on{color:var(--ok)}
+  .off{color:var(--muted)}
+  .bar{height:8px; border-radius:99px; background:#0d151e; border:1px solid var(--line); margin-top:10px; overflow:hidden}
+  .bar > span{display:block; height:100%; background:linear-gradient(90deg,#2a6fae,var(--accent)); width:0; transition:width .4s}
+
+  .devices{margin-bottom:22px}
+  .dev-grid{display:grid; gap:14px; grid-template-columns:1fr 1fr}
+  @media (max-width:760px){ .dev-grid{grid-template-columns:1fr} }
+  .dev{
+    border:1px solid var(--line); border-radius:14px; padding:14px 16px; background:var(--panel2);
+    transition:border-color .25s;
+  }
+  .dev.up{border-color:#245a47; box-shadow:inset 0 0 40px rgba(53,211,153,.05)}
+  .dev.down{border-color:#55262c}
+  .dev-head{display:flex; align-items:center; gap:10px}
+  .dev-head b{font-size:14px}
+  .dev-head .tag{
+    margin-left:auto; font-size:10.5px; text-transform:uppercase; letter-spacing:.08em;
+    color:var(--muted); border:1px solid var(--line); border-radius:6px; padding:2px 7px;
+  }
+  .dev-state{font-size:13px; margin:10px 0 4px; font-weight:600}
+  .dev-state.up{color:var(--ok)}
+  .dev-state.down{color:var(--bad)}
+  .dev-state.wait{color:var(--warn)}
+  .dev-meta{font-size:11.5px; color:var(--muted); word-break:break-word}
+
+  .panels{display:grid; gap:16px; grid-template-columns:minmax(0,1fr) minmax(0,1.15fr)}
+  @media (max-width:980px){ .panels{grid-template-columns:1fr} .card.servo{grid-column:auto} }
+  .panel{background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:18px}
+  .panel + .panel{margin-top:16px}
+
+  .row{display:flex; flex-wrap:wrap; gap:8px; align-items:center}
+  .group{margin-bottom:16px}
+  .group:last-child{margin-bottom:0}
+  .group .gname{display:flex; justify-content:space-between; align-items:baseline; margin-bottom:8px}
+  .group .gname span{font-size:12.5px; color:var(--muted)}
+  button{
+    font:inherit; font-size:13.5px; color:var(--txt); background:var(--panel2);
+    border:1px solid var(--line); border-radius:10px; padding:9px 13px; cursor:pointer;
+    transition:.15s border-color,.15s background,.15s transform;
+  }
+  button:hover{border-color:#35506d; background:#1b2734}
+  button:active{transform:translateY(1px)}
+  button.primary{background:linear-gradient(180deg,#2f7fd0,#2568a8); border-color:#3a8bd8}
+  button.primary:hover{background:linear-gradient(180deg,#3a8ce0,#2a72b4)}
+  button.danger:hover{border-color:#6d2b33; background:#2a171b}
+  #ir-buttons{display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:8px}
+  #ir-buttons button{display:flex; flex-direction:column; align-items:flex-start; gap:2px; text-align:left}
+  .ir-code{font-size:10.5px; color:var(--muted); letter-spacing:.04em}
+  .last{
+    font-size:12.5px; color:var(--muted); border-top:1px dashed var(--line);
+    margin-top:14px; padding-top:12px; word-break:break-word;
+  }
+  .last b{color:var(--txt); font-weight:600}
+
+  input[type=range]{
+    -webkit-appearance:none; appearance:none; width:100%; height:6px; border-radius:99px;
+    background:#0d151e; border:1px solid var(--line); outline:none; margin:14px 0 6px;
+  }
+  input[type=range]::-webkit-slider-thumb{
+    -webkit-appearance:none; width:20px;height:20px;border-radius:50%;
+    background:var(--accent); border:3px solid #0b1622; cursor:pointer; box-shadow:0 0 0 3px rgba(77,163,255,.2);
+  }
+  input[type=range]::-moz-range-thumb{
+    width:16px;height:16px;border-radius:50%;background:var(--accent);border:3px solid #0b1622;cursor:pointer;
+  }
+  .scale{display:flex; justify-content:space-between; color:var(--muted); font-size:11.5px}
+
+  .log{max-height:64vh; overflow:auto; padding-right:4px}
+  .line{
+    display:grid; grid-template-columns:64px 74px 1fr; gap:10px; align-items:start;
+    padding:8px 6px; border-bottom:1px solid #1a2531; font-size:13px;
+  }
+  .line:last-child{border-bottom:0}
+  .line .t{color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; padding-top:1px}
+  .badge{
+    font-size:10.5px; text-transform:uppercase; letter-spacing:.07em; font-weight:700;
+    padding:2px 7px; border-radius:6px; text-align:center; border:1px solid;
+  }
+  .badge.ir{color:var(--warn); border-color:#5b441f; background:#2a1f0d}
+  .badge.ldr{color:#63d6ea; border-color:#1f4b55; background:#0c2229}
+  .badge.etat{color:var(--ok); border-color:#1d5040; background:#0e241d}
+  .badge.cmd{color:var(--accent); border-color:#22486f; background:#0d1e2e}
+  .badge.auto{color:var(--violet); border-color:#40316b; background:#1a1430}
+  .badge.systeme{color:var(--muted); border-color:#2a3947; background:#141d26}
+  .line .m{word-break:break-word}
+  .empty{color:var(--muted); font-size:13px; padding:14px 6px}
+
+  #toast{
+    position:fixed; left:50%; bottom:24px; transform:translateX(-50%) translateY(20px);
+    background:#3a1a1f; color:#ffd7dc; border:1px solid #6d2b33; padding:10px 16px;
+    border-radius:10px; font-size:13px; opacity:0; pointer-events:none; transition:.2s; z-index:50;
+  }
+  #toast.show{opacity:1; transform:translateX(-50%) translateY(0)}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <div class="logo">◈</div>
+    <div>
+      <h1>Projet IoT — Tableau de bord</h1>
+      <p>Publisher → HiveMQ → Subscriber · <span class="mono" id="flow">iot/actionneurs/cmd</span></p>
+    </div>
+  </div>
+  <div class="statusbar">
+    <span class="chip"><span class="dot" id="d-mqtt"></span><b id="c-mqtt">Broker…</b></span>
+    <span class="chip"><span class="dot" id="d-pub"></span><span id="c-pub">Publisher</span></span>
+    <span class="chip"><span class="dot" id="d-sub"></span><span id="c-sub">Subscriber</span></span>
+    <span class="chip"><span class="dot" id="d-store"></span><span id="c-store">Stockage…</span></span>
+  </div>
+</header>
+
+<main>
+  <section class="cards">
+    <article class="card servo">
+      <div class="label">Servo (volet) — angle actuel</div>
+      <div class="value" id="v-servo">0 <small>°</small></div>
+      <input type="range" id="servo" min="0" max="180" step="1" value="0" aria-label="Angle du servo">
+      <div class="scale"><span>0 · fermé</span><span>90</span><span>180 · ouvert</span></div>
+      <div class="hint" id="servo-cible">Position rapportée par le subscriber</div>
+      <div class="row" style="margin-top:12px">
+        <button data-angle="0">Fermer (0°)</button>
+        <button data-angle="90" class="primary">Mi-ouvert (90°)</button>
+        <button data-angle="180">Ouvrir (180°)</button>
+      </div>
+    </article>
+
+    <article class="card">
+      <div class="label">Lampe</div>
+      <div class="value off" id="v-lampe">Éteinte</div>
+      <div class="hint">Rapportée par le subscriber</div>
+    </article>
+
+    <article class="card">
+      <div class="label">Relais</div>
+      <div class="value off" id="v-relais">Ouvert</div>
+      <div class="hint">Rapporté par le subscriber</div>
+    </article>
+
+    <article class="card">
+      <div class="label">Luminosité (LDR)</div>
+      <div class="value" id="v-ldr">—</div>
+      <div class="bar"><span id="b-ldr"></span></div>
+      <div class="hint" id="h-ldr">En attente du publisher</div>
+    </article>
+  </section>
+
+  <section class="panel devices">
+    <h2>Appareils connectés</h2>
+    <div class="dev-grid">
+      <div class="dev" id="dev-pub">
+        <div class="dev-head"><span class="dot" id="dd-pub"></span><b>Publisher</b><span class="tag">ESP32 · Wokwi</span></div>
+        <div class="dev-state wait" id="ds-pub">En attente de données…</div>
+        <div class="dev-meta mono">publie : iot/ir/code · iot/capteurs/ldr</div>
+        <div class="dev-meta" id="dm-pub">&nbsp;</div>
+      </div>
+      <div class="dev" id="dev-sub">
+        <div class="dev-head"><span class="dot" id="dd-sub"></span><b>Subscriber</b><span class="tag">ESP32 · Wokwi</span></div>
+        <div class="dev-state wait" id="ds-sub">En attente d'un état…</div>
+        <div class="dev-meta mono">écoute : iot/actionneurs/cmd · publie : iot/actionneurs/etat</div>
+        <div class="dev-meta" id="dm-sub">&nbsp;</div>
+      </div>
+    </div>
+  </section>
+
+  <div class="panels">
+    <div>
+      <div class="panel">
+        <h2>Envoyer une commande au subscriber</h2>
+
+        <div class="group">
+          <div class="gname"><span>Lampe</span></div>
+          <div class="row">
+            <button data-cmd="lampe" data-valeur="true">Allumer</button>
+            <button data-cmd="lampe" data-valeur="false">Éteindre</button>
+          </div>
+        </div>
+
+        <div class="group">
+          <div class="gname"><span>Relais</span></div>
+          <div class="row">
+            <button data-cmd="relais" data-valeur="true">Fermer</button>
+            <button data-cmd="relais" data-valeur="false">Ouvrir</button>
+          </div>
+        </div>
+
+        <div class="group">
+          <div class="gname"><span>Servo — angle 0 à 180</span><span class="mono" id="servo-lbl">0°</span></div>
+          <div class="row">
+            <input type="range" id="servo-cmd" min="0" max="180" step="1" value="0" style="flex:1; min-width:180px">
+            <button class="primary" id="servo-send">Envoyer</button>
+          </div>
+        </div>
+
+        <div class="group">
+          <div class="gname"><span>Buzzer</span></div>
+          <div class="row"><button data-cmd="buzzer">Bip</button></div>
+        </div>
+
+        <div class="last" id="last-cmd">Aucune commande envoyée pour le moment.</div>
+      </div>
+
+      <div class="panel">
+        <h2>Télécommande IR (simule le publisher)</h2>
+        <div class="row" id="ir-buttons"></div>
+        <div class="last">Chaque appui publie sur <span class="mono">iot/ir/code</span> ; le serveur traduit le code puis envoie l'ordre au subscriber.</div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Journal temps réel</h2>
+      <div class="log" id="log"><div class="empty">Aucun message pour le moment…</div></div>
+    </div>
+  </div>
+</main>
+
+<div id="toast"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+let dernierLog = "";
+let irConstruit = false;
+let sliderOccupe = false;
+let sliderCmdOccupe = false;
+
+function esc(v){
+  return String(v).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function toast(msg){
+  const el = $('#toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => el.classList.remove('show'), 3200);
+}
+
+async function envoyer(url, corps){
+  try{
+    const r = await fetch(url, {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify(corps),
+    });
+    const j = await r.json().catch(() => ({}));
+    if(!r.ok || !j.ok) toast(j.erreur || 'Commande refusée');
+    rafraichir();
+  }catch(e){ toast('Serveur injoignable'); }
+}
+
+function chip(dotId, texteId, ok, texte){
+  const d = document.getElementById(dotId);
+  d.className = 'dot ' + (ok ? 'ok' : 'bad');
+  document.getElementById(texteId).textContent = texte;
+}
+
+function appareil(id, info, texteOn, texteOff, meta){
+  const boite = $('#dev-' + id);
+  const etatEl = $('#ds-' + id);
+  const dot = $('#dd-' + id);
+
+  boite.classList.toggle('up', info.actif);
+  boite.classList.toggle('down', !info.actif && info.il_y_a !== null);
+  dot.className = 'dot ' + (info.actif ? 'ok' : (info.il_y_a === null ? 'warn' : 'bad'));
+  etatEl.className = 'dev-state ' + (info.actif ? 'up' : (info.il_y_a === null ? 'wait' : 'down'));
+  etatEl.textContent = info.actif ? texteOn : texteOff;
+  $('#dm-' + id).textContent = meta;
+}
+
+function ilYa(sec){
+  if(sec === null || sec === undefined) return 'jamais vu';
+  if(sec < 60) return 'vu il y a ' + sec + ' s';
+  if(sec < 3600) return 'vu il y a ' + Math.round(sec/60) + ' min';
+  return 'vu il y a ' + Math.round(sec/3600) + ' h';
+}
+
+function badge(t){
+  const alias = {commande_ir:'ir', commande_web:'cmd', auto_lumiere:'auto'};
+  const nom = alias[t] || t;
+  const cls = ['ir','ldr','etat','cmd','auto','systeme'].includes(nom) ? nom : 'systeme';
+  return '<span class="badge ' + cls + '">' + esc(nom) + '</span>';
+}
+
+function rendreLog(evts){
+  const cle = evts.length + '|' + (evts[0] ? evts[0].t : 0);
+  if(cle === dernierLog) return;
+  dernierLog = cle;
+
+  const box = $('#log');
+  if(!evts.length){ box.innerHTML = '<div class="empty">Aucun message pour le moment…</div>'; return; }
+  box.innerHTML = evts.map((e) =>
+    '<div class="line"><span class="t">' + esc(e.heure) + '</span>' + badge(e.type) +
+    '<span class="m">' + esc(e.message) + '</span></div>'
+  ).join('');
+}
+
+function rendreIr(table){
+  if(irConstruit) return;
+  irConstruit = true;
+  const box = $('#ir-buttons');
+  box.innerHTML = Object.entries(table).map(([code, cmd]) =>
+    '<button data-ir="' + esc(code) + '" title="Code IR ' + esc(code) + ' — publie sur iot/ir/code">' +
+    esc(cmd.label) + '<span class="ir-code mono">' + esc(code) + '</span></button>'
+  ).join('');
+}
+
+function rendreEtiquette(angle){ return angle + '°'; }
+
+async function rafraichir(){
+  let s;
+  try{
+    const r = await fetch('/api/etat', {cache:'no-store'});
+    s = await r.json();
+  }catch(e){
+    chip('d-mqtt','c-mqtt', false, 'Serveur hors ligne');
+    return;
+  }
+
+  $("#flow").textContent = s.mqtt.topics.cmd;
+
+  chip('d-mqtt','c-mqtt', s.mqtt.connecte, 'MQTT · ' + s.mqtt.broker);
+  chip('d-pub','c-pub', s.appareils.publisher.actif,
+       'Publisher · ' + ilYa(s.appareils.publisher.il_y_a));
+  chip('d-sub','c-sub', s.appareils.subscriber.actif,
+       'Subscriber · ' + ilYa(s.appareils.subscriber.il_y_a));
+
+  const st = s.stockage || {};
+  const baseOk = st.mode === 'firebase';
+  chip('d-store', 'c-store', baseOk,
+    baseOk ? 'Firebase · ' + (st.synchronises || 0) + ' evts'
+           : 'Memoire · Firebase hors ligne');
+  const chipStore = $('#c-store').parentElement;
+  chipStore.title = baseOk
+    ? 'Chemin ' + st.chemin + ' sur ' + st.base
+    : 'Raison : ' + (st.erreur || 'non configure');
+
+  appareil('pub', s.appareils.publisher,
+    'Connecté · données reçues il y a ' + s.appareils.publisher.il_y_a + ' s',
+    'Aucune donnée récente du publisher',
+    'Messages reçus : ' + ((s.compteurs.ir || 0) + (s.compteurs.ldr || 0)) + '  ·  Dernier code IR : ' + (s.etat.dernier_code || '—'));
+
+  appareil('sub', s.appareils.subscriber,
+    'Connecté · état reçu ' + ilYa(s.appareils.subscriber.il_y_a).replace('vu ', ''),
+    (s.appareils.subscriber.il_y_a === null
+      ? 'Aucun état reçu depuis le démarrage du serveur'
+      : 'Silencieux (dernier état ' + ilYa(s.appareils.subscriber.il_y_a) + ')'),
+    'États reçus : ' + (s.compteurs.etat || 0) + '  ·  Ordres envoyés : ' + (s.compteurs.cmd || 0));
+
+  const e = s.etat;
+
+  const ls = $('#v-lampe');
+  ls.textContent = e.lampe ? 'Allumée' : 'Éteinte';
+  ls.className = 'value ' + (e.lampe ? 'on' : 'off');
+
+  const rs = $('#v-relais');
+  rs.textContent = e.relais ? 'Fermé' : 'Ouvert';
+  rs.className = 'value ' + (e.relais ? 'on' : 'off');
+
+  $('#v-ldr').textContent = e.ldr === null ? '—' : e.ldr;
+  $('#b-ldr').style.width = e.ldr === null ? '0' : Math.max(0, Math.min(100, e.ldr / 40.95)) + '%';
+  $('#h-ldr').textContent = e.ldr === null
+    ? 'En attente du publisher'
+    : (e.ldr > s.seuil ? 'Sombre (seuil ' : 'Clair (seuil ') + s.seuil + ')';
+
+  $('#v-servo').innerHTML = Number(e.servo) + ' <small>°</small>';
+  if(!sliderOccupe) $('#servo').value = e.servo;
+  if(!sliderCmdOccupe) $('#servo-cmd').value = e.servo;
+
+  if(s.derniere_commande){
+    const d = s.derniere_commande;
+    $('#last-cmd').innerHTML = 'Dernière commande · ' + esc(d.heure) +
+      ' · <b>' + esc(d.origine) + '</b> → <span class="mono">' + esc(JSON.stringify(d.charge)) + '</span>';
+    $('#servo-cible').textContent = d.charge.action === 'servo'
+      ? 'Dernière cible envoyée : ' + d.charge.angle + '° à ' + d.heure
+      : 'Position rapportée par le subscriber';
+  }
+
+  rendreIr(s.ir || {});
+  rendreLog(s.evenements || []);
+}
+
+/* --- controles --- */
+
+$('#servo').addEventListener('input', (ev) => {
+  sliderOccupe = true;
+  $('#v-servo').innerHTML = ev.target.value + ' <small>°</small>';
+});
+$('#servo').addEventListener('change', (ev) => {
+  sliderOccupe = false;
+  envoyer('/api/commande', {action:'servo', angle:Number(ev.target.value)});
+});
+
+$('#servo-cmd').addEventListener('input', (ev) => {
+  sliderCmdOccupe = true;
+  $('#servo-lbl').textContent = rendreEtiquette(ev.target.value);
+});
+$('#servo-cmd').addEventListener('change', () => { sliderCmdOccupe = false; });
+
+$('#servo-send').addEventListener('click', () => {
+  envoyer('/api/commande', {action:'servo', angle:Number($('#servo-cmd').value)});
+});
+
+document.querySelectorAll('[data-angle]').forEach((b) => {
+  b.addEventListener('click', () => envoyer('/api/commande', {action:'servo', angle:Number(b.dataset.angle)}));
+});
+
+document.querySelectorAll('[data-cmd]').forEach((b) => {
+  b.addEventListener('click', () => {
+    const corps = {action:b.dataset.cmd};
+    if(b.dataset.valeur !== undefined) corps.valeur = b.dataset.valeur === 'true';
+    envoyer('/api/commande', corps);
+  });
+});
+
+$('#ir-buttons').addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-ir]');
+  if(b) envoyer('/api/ir', {code:b.dataset.ir});
+});
+
+async function amorcerHistorique(){
+  try{
+    const r = await fetch('/api/historique', {cache:'no-store'});
+    const j = await r.json();
+    if(dernierLog === '' && j.evenements && j.evenements.length){
+      dernierLog = 'historique';
+      $('#log').innerHTML = j.evenements.map((e) =>
+        '<div class="line"><span class="t">' + esc(e.heure || '—') + '</span>' + badge(e.type) +
+        '<span class="m">' + esc(e.message) + '</span></div>'
+      ).join('');
+    }
+  }catch(e){ /* historique facultatif */ }
+}
+
+amorcerHistorique();
+rafraichir();
+setInterval(rafraichir, 1500);
+</script>
+</body>
+</html>

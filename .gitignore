@@ -1,4 +1,21 @@
-node_modules/
-data/
+# --- Secrets : ne jamais versionner la cle de service Firebase ---
+*firebase-adminsdk*.json
 firebase-cle.json
 firebase-url.txt
+firebase-path.txt
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# --- PlatformIO ---
+.pio/
+.pioenvs/
+.piolibdeps/
+
+# --- Divers ---
+.vscode/
+.idea/
+*.log
