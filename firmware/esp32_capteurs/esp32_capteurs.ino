@@ -11,9 +11,9 @@
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 
-const char* WIFI_SSID = "VOTRE_WIFI";
-const char* WIFI_PASS = "VOTRE_MOT_DE_PASSE";
-const char* MQTT_HOST = "192.168.1.50";  // IP de la Raspberry Pi, plus tard
+const char* WIFI_SSID = "blocg1";
+const char* WIFI_PASS = "231JMT6382";
+const char* MQTT_HOST = "192.168.56.1";  // IP de la Raspberry Pi, plus tard
 
 const uint16_t PIN_IR = 4;
 const int PIN_LDR = 34;

@@ -15,7 +15,9 @@ const SEUIL_SOMBRE = 2500;
 
 const TABLE_IR = {
   FF30CF: { action: "lampe", valeur: true },
+  FF0CF3: { action: "lampe", valeur: true },
   FF18E7: { action: "lampe", valeur: false },
+  FF16E9: { action: "lampe", valeur: false },
   FF7A85: { action: "relais", valeur: true },
   FF10EF: { action: "relais", valeur: false },
   FF38C7: { action: "servo", angle: 90 },
@@ -110,8 +112,9 @@ async function main() {
   });
   console.log("Broker MQTT pret sur mqtt://127.0.0.1:" + MQTT_PORT);
 
-  const client = mqtt.connect("mqtt://127.0.0.1:" + MQTT_PORT, {
-    clientId: "cerveau",
+  const mqttUrl = process.env.MQTT_URL || "mqtt://broker.hivemq.com";
+  const client = mqtt.connect(mqttUrl, {
+    clientId: "cerveau-" + Math.random().toString(16).slice(2, 8),
   });
 
   function ordonner(cmd) {

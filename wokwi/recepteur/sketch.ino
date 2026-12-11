@@ -54,7 +54,8 @@ void onMessage(char* topic, byte* payload, unsigned int len) {
     relais = doc["valeur"] | false;
     ecrireRelais(relais);
   } else if (!strcmp(action, "servo")) {
-    volet.write(doc["angle"] | 0);
+    int angle = doc["angle"] | 0;
+    volet.write(angle >= 45 ? 90 : 0);
   } else if (!strcmp(action, "buzzer")) {
     digitalWrite(PIN_BUZZ, HIGH);
     delay(200);
@@ -65,7 +66,8 @@ void onMessage(char* topic, byte* payload, unsigned int len) {
 
 void reconnect() {
   while (!mqtt.connected()) {
-    if (mqtt.connect("wokwi-recepteur")) {
+    String cid = "wokwi-recepteur-" + String(random(0xffff), HEX);
+    if (mqtt.connect(cid.c_str())) {
       mqtt.subscribe("iot/actionneurs/cmd");
       break;
     }

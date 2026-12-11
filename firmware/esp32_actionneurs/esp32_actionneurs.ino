@@ -6,9 +6,9 @@
 #include <ESP32Servo.h>
 #include <ArduinoJson.h>
 
-const char* WIFI_SSID = "VOTRE_WIFI";
-const char* WIFI_PASS = "VOTRE_MOT_DE_PASSE";
-const char* MQTT_HOST = "192.168.1.50";
+const char* WIFI_SSID = "blocg1";
+const char* WIFI_PASS = "231JMT6382";
+const char* MQTT_HOST = "192.168.56.1";
 
 const int PIN_R = 25, PIN_G = 26, PIN_B = 27;
 const int PIN_BUZZ = 13, PIN_RELAIS = 18, PIN_SERVO = 14;
