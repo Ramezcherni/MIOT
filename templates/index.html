@@ -3,283 +3,603 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Projet IoT — Tableau de bord</title>
+<title>SmartSense AI — Rapport IoT</title>
 <style>
   :root{
-    --bg:#0a0e13; --panel:#111821; --panel2:#16202b; --line:#22303f;
-    --txt:#e7eef6; --muted:#8ea4ba; --accent:#4da3ff;
-    --ok:#35d399; --warn:#ffb454; --bad:#ff5f6d; --violet:#b18cff;
+    --canvas:#15181d;
+    --panel:#1c2027;
+    --panel2:#232833;
+    --well:#101318;
+    --line:#2a303a;
+    --line-soft:#222831;
+    --txt:#e8ecf2;
+    --muted:#8f99a8;
+    --dim:#7b8796;
+    --gold:#f2c811;
+    --gold-dim:rgba(242,200,17,.14);
+    --ok:#3fb984;
+    --warn:#f0a33a;
+    --bad:#e5484d;
+    --info:#5aa9e6;
+    --r:2px;
   }
   *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
   body{
-    margin:0; background:radial-gradient(1200px 600px at 15% -10%, #17273a 0%, var(--bg) 60%);
-    color:var(--txt); font:15px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif;
-    min-height:100vh;
+    margin:0; background:var(--canvas); color:var(--txt);
+    font:14px/1.45 "Segoe UI",system-ui,-apple-system,sans-serif;
+    -webkit-font-smoothing:antialiased;
   }
-  .mono{font-family:ui-monospace, "Cascadia Code", Consolas, monospace}
-  header{
-    display:flex; flex-wrap:wrap; gap:16px; align-items:center; justify-content:space-between;
-    padding:20px 28px; border-bottom:1px solid var(--line);
-    background:rgba(10,14,19,.7); backdrop-filter:blur(6px); position:sticky; top:0; z-index:10;
+  .mono{font-family:ui-monospace,"Cascadia Mono",Consolas,monospace; font-variant-numeric:tabular-nums}
+  .din{font-family:Bahnschrift,"DIN Alternate","Segoe UI",sans-serif}
+  :focus-visible{outline:2px solid var(--gold); outline-offset:2px}
+  button,select,input{font:inherit; color:inherit}
+  button{cursor:pointer}
+  @media (prefers-reduced-motion: reduce){
+    html{scroll-behavior:auto}
+    *,*::before,*::after{animation:none !important; transition:none !important}
   }
-  .brand{display:flex; gap:14px; align-items:center}
-  .logo{
-    width:42px;height:42px;border-radius:12px; display:grid;place-items:center;
-    background:linear-gradient(140deg,#1d4e86,#4da3ff); color:#04121f; font-size:20px; font-weight:700;
-  }
-  h1{margin:0; font-size:17px; letter-spacing:.2px}
-  .brand p{margin:2px 0 0; color:var(--muted); font-size:12.5px}
-  .statusbar{display:flex; flex-wrap:wrap; gap:8px}
-  .chip{
-    display:inline-flex; align-items:center; gap:8px; padding:7px 12px; border-radius:999px;
-    background:var(--panel); border:1px solid var(--line); font-size:12.5px; color:var(--muted);
-  }
-  .chip b{color:var(--txt); font-weight:600}
-  .dot{width:8px;height:8px;border-radius:50%; background:#4a5a6b; box-shadow:0 0 0 3px rgba(74,90,107,.15)}
-  .dot.ok{background:var(--ok); box-shadow:0 0 0 3px rgba(53,211,153,.18)}
-  .dot.bad{background:var(--bad); box-shadow:0 0 0 3px rgba(255,95,109,.18)}
-  .dot.warn{background:var(--warn); box-shadow:0 0 0 3px rgba(255,180,84,.18)}
 
-  main{padding:22px 28px 48px; max-width:1400px; margin:0 auto}
-  h2{font-size:12px; text-transform:uppercase; letter-spacing:.12em; color:var(--muted); margin:0 0 10px}
-
-  .cards{display:grid; gap:16px; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); margin-bottom:22px}
-  .card{
-    background:linear-gradient(180deg, var(--panel2), var(--panel));
-    border:1px solid var(--line); border-radius:16px; padding:18px;
+  /* ---------- App shell ---------- */
+  .app{display:flex; min-height:100vh}
+  .rail{
+    width:56px; flex:none; position:sticky; top:0; height:100vh; z-index:30;
+    background:#101318; border-right:1px solid var(--line);
+    display:flex; flex-direction:column; align-items:center; padding:10px 0; gap:6px;
   }
-  .card .label{color:var(--muted); font-size:12.5px; letter-spacing:.04em}
-  .card .value{font-size:30px; font-weight:650; margin-top:6px; font-variant-numeric:tabular-nums}
-  .card .hint{color:var(--muted); font-size:12px; margin-top:8px}
-  .card.servo{grid-column:span 2; border-color:#2b4d74; box-shadow:inset 0 0 60px rgba(77,163,255,.06)}
-  .servo .value{color:var(--accent)}
-  .servo .value small{font-size:16px; color:var(--muted); font-weight:400}
+  .rail-logo{
+    width:36px; height:36px; display:grid; place-items:center; margin-bottom:10px;
+    background:var(--gold); color:#15181d; font-weight:800; font-size:18px; border-radius:var(--r);
+  }
+  .rail-nav{display:flex; flex-direction:column; gap:4px; width:100%; align-items:center}
+  .rail-btn{
+    width:40px; height:40px; display:grid; place-items:center; border:0; border-left:2px solid transparent;
+    background:transparent; color:var(--muted); border-radius:0; text-decoration:none;
+  }
+  .rail-btn svg{width:18px; height:18px}
+  .rail-btn:hover{color:var(--txt); background:var(--panel)}
+  .rail-btn.active{color:var(--gold); border-left-color:var(--gold); background:var(--panel)}
+  .rail-foot{margin-top:auto; padding-bottom:4px}
+
+  .workspace{flex:1; min-width:0; display:flex; flex-direction:column}
+  main, header, section, article{min-width:0}
+  html,body{overflow-x:clip}
+
+  /* ---------- App bar ---------- */
+  .appbar{
+    position:sticky; top:0; z-index:20; display:flex; flex-wrap:wrap; gap:10px 20px;
+    align-items:center; justify-content:space-between;
+    padding:10px 20px; background:var(--canvas); border-bottom:1px solid var(--line);
+  }
+  .app-title{display:flex; align-items:baseline; gap:10px; min-width:0}
+  .app-title h1{margin:0; font:700 18px/1 "Bahnschrift","DIN Alternate","Segoe UI",sans-serif; letter-spacing:.4px}
+  .app-title span{color:var(--muted); font-size:12px}
+  .app-tools{display:flex; flex-wrap:wrap; align-items:center; gap:6px}
+  .s-chip{
+    display:inline-flex; align-items:center; gap:6px; padding:4px 8px;
+    background:var(--panel); border:1px solid var(--line-soft); border-radius:var(--r);
+    font-size:11.5px; color:var(--muted); white-space:nowrap;
+  }
+  .s-chip b{color:var(--txt); font-weight:600}
+  .dot{width:7px; height:7px; border-radius:50%; background:#4b5563; flex:none}
+  .dot.ok{background:var(--ok)}
+  .dot.bad{background:var(--bad)}
+  .dot.warn{background:var(--warn)}
+  .clock{
+    padding:4px 9px; background:var(--panel); border:1px solid var(--line-soft);
+    border-radius:var(--r); font-size:12px; color:var(--gold);
+  }
+
+  /* ---------- Report canvas ---------- */
+  .canvas{flex:1; padding:18px 20px 40px; max-width:1600px; width:100%; margin:0 auto}
+  .report-head{display:flex; flex-wrap:wrap; align-items:flex-end; justify-content:space-between; gap:12px; margin-bottom:14px}
+  .eyebrow{margin:0 0 4px; color:var(--muted); font-size:11.5px; letter-spacing:.06em; text-transform:uppercase}
+  .eyebrow .mono{color:var(--info); text-transform:none; letter-spacing:0}
+  .report-title{margin:0; font:600 25px/1.15 "Bahnschrift","DIN Alternate","Segoe UI",sans-serif; letter-spacing:.2px}
+  .slicer{display:inline-flex; border:1px solid var(--line); border-radius:var(--r); overflow:hidden; background:var(--panel)}
+  .slicer button{
+    border:0; border-right:1px solid var(--line); background:transparent; color:var(--muted);
+    padding:5px 11px; font-size:12px;
+  }
+  .slicer button:last-child{border-right:0}
+  .slicer button:hover{color:var(--txt); background:var(--panel2)}
+  .slicer button.active{background:var(--gold); color:#15181d; font-weight:600}
+
+  /* ---------- KPI strip ---------- */
+  .kpis{display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:1px; background:var(--line); border:1px solid var(--line); margin-bottom:14px}
+  @media (max-width:1240px){ .kpis{grid-template-columns:repeat(3,minmax(0,1fr))} }
+  @media (max-width:680px){ .kpis{grid-template-columns:repeat(2,minmax(0,1fr))} }
+  .kpi{background:var(--panel); padding:12px 14px 11px; min-width:0; position:relative}
+  .kpi-top{display:flex; align-items:center; justify-content:space-between; gap:8px}
+  .kpi-label{font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .kpi-ico{width:16px; height:16px; color:var(--dim); flex:none}
+  .kpi-ico svg{width:16px; height:16px; display:block}
+  .kpi-val{font:600 28px/1.05 "Bahnschrift","DIN Alternate","Segoe UI",sans-serif; font-variant-numeric:tabular-nums; margin-top:7px; letter-spacing:-.3px; white-space:nowrap}
+  .kpi-val small{font-size:13px; color:var(--muted); font-weight:500; letter-spacing:0}
+  .kpi-sub{margin-top:6px; font-size:11px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .kpi-sub.on{color:var(--ok)}
+  .kpi-sub.bad{color:var(--bad)}
+  .bar{height:3px; background:var(--well); margin-top:8px; overflow:hidden}
+  .bar > span{display:block; height:100%; width:0; background:var(--gold); transition:width .4s ease}
+  .bar.hum > span{background:var(--info)}
+  .bar.pres > span{background:var(--muted)}
+  .bar.seuil > span{background:var(--ok)}
+  .kpi.alert-on{background:#2a1a1c; box-shadow:inset 0 0 0 1px rgba(229,72,77,.45)}
   .on{color:var(--ok)}
   .off{color:var(--muted)}
-  .bar{height:8px; border-radius:99px; background:#0d151e; border:1px solid var(--line); margin-top:10px; overflow:hidden}
-  .bar > span{display:block; height:100%; background:linear-gradient(90deg,#2a6fae,var(--accent)); width:0; transition:width .4s}
+  .bad{color:var(--bad)}
 
-  .devices{margin-bottom:22px}
-  .dev-grid{display:grid; gap:14px; grid-template-columns:1fr 1fr}
-  @media (max-width:760px){ .dev-grid{grid-template-columns:1fr} }
-  .dev{
-    border:1px solid var(--line); border-radius:14px; padding:14px 16px; background:var(--panel2);
-    transition:border-color .25s;
+  /* ---------- Report grid visuals ---------- */
+  .report-grid{display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); gap:12px}
+  .visual{
+    background:var(--panel); border:1px solid var(--line); border-radius:var(--r);
+    padding:12px 14px 10px; min-width:0; display:flex; flex-direction:column;
   }
-  .dev.up{border-color:#245a47; box-shadow:inset 0 0 40px rgba(53,211,153,.05)}
-  .dev.down{border-color:#55262c}
-  .dev-head{display:flex; align-items:center; gap:10px}
-  .dev-head b{font-size:14px}
-  .dev-head .tag{
-    margin-left:auto; font-size:10.5px; text-transform:uppercase; letter-spacing:.08em;
-    color:var(--muted); border:1px solid var(--line); border-radius:6px; padding:2px 7px;
+  .v-head{display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px; min-height:20px}
+  .v-head h3{margin:0; font:600 13px/1.2 "Segoe UI",system-ui,sans-serif; letter-spacing:.02em; color:var(--txt)}
+  .v-note{font-size:11.5px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0}
+  .v-note .mono{color:var(--gold)}
+  .v-foot{display:flex; gap:14px; flex-wrap:wrap; font-size:11px; color:var(--muted); padding-top:6px; border-top:1px solid var(--line-soft); margin-top:6px}
+  .v-foot b{color:var(--txt); font-weight:600}
+
+  .span-8{grid-column:span 8}
+  .span-4{grid-column:span 4}
+  .span-12{grid-column:span 12}
+  @media (max-width:1100px){
+    .span-8,.span-4{grid-column:span 6}
+    .span-12{grid-column:span 12}
   }
-  .dev-state{font-size:13px; margin:10px 0 4px; font-weight:600}
-  .dev-state.up{color:var(--ok)}
-  .dev-state.down{color:var(--bad)}
-  .dev-state.wait{color:var(--warn)}
-  .dev-meta{font-size:11.5px; color:var(--muted); word-break:break-word}
+  @media (max-width:760px){
+    .span-8,.span-4,.span-12{grid-column:span 12}
+  }
 
-  .panels{display:grid; gap:16px; grid-template-columns:minmax(0,1fr) minmax(0,1.15fr)}
-  @media (max-width:980px){ .panels{grid-template-columns:1fr} .card.servo{grid-column:auto} }
-  .panel{background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:18px}
-  .panel + .panel{margin-top:16px}
+  .chart-box{position:relative; height:190px; flex:1; min-height:150px; background:var(--well); border:1px solid var(--line-soft); margin-top:2px}
+  .chart-box.tall{height:236px}
+  canvas{width:100%; height:100%; display:block}
+  .legend{display:flex; gap:12px; flex-wrap:wrap; font-size:11px; color:var(--muted)}
+  .legend i{display:inline-block; width:14px; height:2px; vertical-align:middle; margin-right:5px}
+  .chart-tip{
+    position:absolute; pointer-events:none; opacity:0; transition:opacity .1s;
+    background:#0b0e13; border:1px solid var(--line); padding:6px 8px; font-size:11px;
+    color:var(--txt); white-space:nowrap; z-index:5; transform:translate(-50%,-110%);
+  }
+  .chart-tip b{color:var(--gold); font-weight:600}
 
-  .row{display:flex; flex-wrap:wrap; gap:8px; align-items:center}
-  .group{margin-bottom:16px}
-  .group:last-child{margin-bottom:0}
-  .group .gname{display:flex; justify-content:space-between; align-items:baseline; margin-bottom:8px}
-  .group .gname span{font-size:12.5px; color:var(--muted)}
+  /* Donut */
+  .donut-layout{display:grid; grid-template-columns:150px 1fr; gap:12px; align-items:center; flex:1; min-height:170px}
+  .donut-box{position:relative; height:150px}
+  .donut-center{
+    position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    pointer-events:none; text-align:center;
+  }
+  .donut-center b{font:600 20px/1 "Bahnschrift","DIN Alternate",sans-serif; font-variant-numeric:tabular-nums}
+  .donut-center span{font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; margin-top:4px}
+  .donut-legend{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:7px; min-width:0}
+  .donut-legend li{display:grid; grid-template-columns:8px 1fr auto; gap:7px; align-items:center; font-size:11.5px; color:var(--muted)}
+  .donut-legend i{width:8px; height:8px; display:block}
+  .donut-legend span{white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .donut-legend b{color:var(--txt); font-weight:600; font-variant-numeric:tabular-nums}
+
+  /* ---------- IA ---------- */
+  .ia-grid{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px}
+  @media (max-width:900px){ .ia-grid{grid-template-columns:1fr} }
+  .ia-card{background:var(--well); border:1px solid var(--line-soft); padding:10px 12px; min-width:0}
+  .ia-card.warn{border-color:rgba(240,163,58,.45); background:rgba(240,163,58,.06)}
+  .ia-card.bad{border-color:rgba(229,72,77,.55); background:rgba(229,72,77,.08)}
+  .ia-k{font-size:10.5px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted)}
+  .ia-v{font:600 18px/1.15 "Bahnschrift","DIN Alternate","Segoe UI",sans-serif; margin:5px 0 4px; color:var(--txt)}
+  .ia-v.bad{color:var(--bad)}
+  .ia-v.warn{color:var(--warn)}
+  .ia-v.on{color:var(--ok)}
+  .ia-d{font-size:11.5px; color:var(--muted); line-height:1.4}
+  .ia-recs{list-style:none; margin:6px 0 0; padding:0; display:flex; flex-direction:column; gap:7px}
+  .ia-recs li{font-size:11.5px; color:#c4ceda; border-left:2px solid var(--line); padding-left:8px; line-height:1.35}
+  .ia-recs li.p1{border-left-color:var(--bad)}
+  .ia-recs li.p2{border-left-color:var(--warn)}
+  .ia-recs li.p3{border-left-color:var(--ok)}
+  .ia-recs .ia-r-title{display:flex; justify-content:space-between; align-items:center; gap:6px; color:var(--txt); font-weight:600; margin-bottom:2px}
+  .ia-recs button{padding:3px 7px; font-size:10.5px}
+
+  /* ---------- Flow strip ---------- */
+  .flow-panel{padding:12px 14px}
+  .flow{display:grid; grid-template-columns:minmax(0,1fr) 34px minmax(0,1fr) 34px minmax(0,1fr); align-items:stretch; gap:4px}
+  @media (max-width:820px){ .flow{grid-template-columns:1fr; gap:8px} .flow-link{display:none} }
+  .node{background:var(--well); border:1px solid var(--line-soft); padding:9px 11px; min-width:0}
+  .node.up{border-color:rgba(63,185,132,.38)}
+  .node.down{border-color:rgba(229,72,77,.4)}
+  .node.broker.up{border-color:rgba(242,200,17,.38)}
+  .node-head{display:flex; align-items:center; gap:7px; font-size:12.5px; font-weight:600}
+  .node-head .tag{margin-left:auto; font-size:9.5px; letter-spacing:.07em; text-transform:uppercase; color:var(--muted); font-weight:500}
+  .node-state{font-size:11.5px; color:var(--warn); margin:5px 0 3px; font-weight:600}
+  .node-state.up{color:var(--ok)} .node-state.down{color:var(--bad)}
+  .node-meta{font-size:10.5px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+  .node-meta.mono{color:var(--info)}
+  .flow-link{position:relative; display:flex; align-items:center; justify-content:center}
+  .flow-link::before{content:""; position:absolute; left:2px; right:2px; top:50%; height:1px; background:var(--line)}
+  .flow-link::after{content:"›"; position:relative; color:var(--gold); font-size:16px; line-height:1; padding:0 4px; background:var(--panel)}
+
+  /* ---------- Controls ---------- */
+  .group{padding:10px 0; border-top:1px solid var(--line-soft)}
+  .group:first-of-type{border-top:0; padding-top:0}
+  .group:last-of-type{padding-bottom:0}
+  .gname{display:flex; justify-content:space-between; align-items:baseline; gap:8px; margin-bottom:7px}
+  .gname span{font-size:11.5px; color:var(--muted); letter-spacing:.02em}
+  .gname .mono{color:var(--gold); font-size:12px}
+  .row{display:flex; flex-wrap:wrap; gap:6px; align-items:center}
   button{
-    font:inherit; font-size:13.5px; color:var(--txt); background:var(--panel2);
-    border:1px solid var(--line); border-radius:10px; padding:9px 13px; cursor:pointer;
-    transition:.15s border-color,.15s background,.15s transform;
+    background:var(--panel2); border:1px solid var(--line); border-radius:var(--r);
+    color:var(--txt); padding:6px 10px; font-size:12.5px; line-height:1.3;
+    transition:border-color 120ms ease-out, background 120ms ease-out;
   }
-  button:hover{border-color:#35506d; background:#1b2734}
-  button:active{transform:translateY(1px)}
-  button.primary{background:linear-gradient(180deg,#2f7fd0,#2568a8); border-color:#3a8bd8}
-  button.primary:hover{background:linear-gradient(180deg,#3a8ce0,#2a72b4)}
-  button.danger:hover{border-color:#6d2b33; background:#2a171b}
-  #ir-buttons{display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:8px}
-  #ir-buttons button{display:flex; flex-direction:column; align-items:flex-start; gap:2px; text-align:left}
-  .ir-code{font-size:10.5px; color:var(--muted); letter-spacing:.04em}
-  .last{
-    font-size:12.5px; color:var(--muted); border-top:1px dashed var(--line);
-    margin-top:14px; padding-top:12px; word-break:break-word;
-  }
-  .last b{color:var(--txt); font-weight:600}
-
+  button:hover{border-color:#3d4857; background:#2a303c}
+  button:active{background:#323a47}
+  button.primary{background:var(--gold); border-color:var(--gold); color:#15181d; font-weight:600}
+  button.primary:hover{background:#ffd83a; border-color:#ffd83a}
+  button.active{background:var(--gold-dim); border-color:var(--gold); color:var(--gold)}
+  .seg{display:inline-flex; gap:0; border:1px solid var(--line); border-radius:var(--r); overflow:hidden}
+  .seg button{border:0; border-radius:0; border-right:1px solid var(--line); background:transparent; padding:6px 14px}
+  .seg button:last-child{border-right:0}
+  .seg button.active{background:var(--gold); color:#15181d; font-weight:600}
   input[type=range]{
-    -webkit-appearance:none; appearance:none; width:100%; height:6px; border-radius:99px;
-    background:#0d151e; border:1px solid var(--line); outline:none; margin:14px 0 6px;
+    -webkit-appearance:none; appearance:none; flex:1; min-width:120px; height:4px; background:var(--well);
+    border:1px solid var(--line); outline:none; margin:0;
   }
   input[type=range]::-webkit-slider-thumb{
-    -webkit-appearance:none; width:20px;height:20px;border-radius:50%;
-    background:var(--accent); border:3px solid #0b1622; cursor:pointer; box-shadow:0 0 0 3px rgba(77,163,255,.2);
+    -webkit-appearance:none; width:14px; height:14px; border-radius:50%; background:var(--gold);
+    border:2px solid var(--canvas); cursor:pointer;
   }
-  input[type=range]::-moz-range-thumb{
-    width:16px;height:16px;border-radius:50%;background:var(--accent);border:3px solid #0b1622;cursor:pointer;
+  input[type=range]::-moz-range-thumb{width:12px; height:12px; border-radius:50%; background:var(--gold); border:2px solid var(--canvas); cursor:pointer}
+  select{
+    background:var(--panel2); border:1px solid var(--line); border-radius:var(--r);
+    padding:6px 8px; font-size:12.5px;
   }
-  .scale{display:flex; justify-content:space-between; color:var(--muted); font-size:11.5px}
+  input[type=number]{
+    background:var(--panel2); border:1px solid var(--line); border-radius:var(--r);
+    padding:6px 8px; font-size:12.5px; width:76px;
+  }
+  label.check{display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--muted)}
+  label.check input{accent-color:var(--bad)}
+  .last{font-size:11.5px; color:var(--muted); border-top:1px solid var(--line-soft); margin-top:10px; padding-top:8px; word-break:break-word}
+  .last b{color:var(--txt); font-weight:600}
 
-  .log{max-height:64vh; overflow:auto; padding-right:4px}
-  .line{
-    display:grid; grid-template-columns:64px 74px 1fr; gap:10px; align-items:start;
-    padding:8px 6px; border-bottom:1px solid #1a2531; font-size:13px;
+  /* ---------- Alerts ---------- */
+  .alert-box{
+    display:flex; gap:8px; align-items:center; padding:8px 10px; margin-bottom:10px;
+    background:var(--well); border:1px solid var(--line-soft); font-size:12px; color:var(--muted);
   }
+  .alert-box::before{content:""; width:7px; height:7px; border-radius:50%; background:var(--ok); flex:none}
+  .alert-box.active{border-color:rgba(229,72,77,.5); background:rgba(229,72,77,.09); color:#ffd9db}
+  .alert-box.active::before{background:var(--bad)}
+  .alert-list{max-height:120px; overflow:auto; font-size:11.5px}
+  .alert-item{padding:5px 0; border-bottom:1px solid var(--line-soft); color:var(--muted)}
+  .alert-item:last-child{border-bottom:0}
+  .alert-item b{color:var(--warn); font-weight:600}
+
+  /* ---------- Log ---------- */
+  .log{max-height:270px; overflow:auto; font-size:11.5px}
+  .line{display:grid; grid-template-columns:52px 68px 1fr; gap:8px; padding:5px 0; border-bottom:1px solid var(--line-soft); align-items:start}
   .line:last-child{border-bottom:0}
-  .line .t{color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; padding-top:1px}
-  .badge{
-    font-size:10.5px; text-transform:uppercase; letter-spacing:.07em; font-weight:700;
-    padding:2px 7px; border-radius:6px; text-align:center; border:1px solid;
+  .line .t{color:var(--dim); font-size:10.5px; font-variant-numeric:tabular-nums; padding-top:1px}
+  .badge{font-size:9px; letter-spacing:.06em; text-transform:uppercase; font-weight:700; padding:1px 5px; border:1px solid; text-align:center}
+  .badge.alert{color:var(--bad); border-color:#5f2730}
+  .badge.cmd{color:var(--info); border-color:#284a6b}
+  .badge.ai{color:var(--warn); border-color:#5b4420}
+  .badge.systeme{color:var(--muted); border-color:#333c48}
+  .line .m{color:#c4ceda; word-break:break-word}
+  .empty{color:var(--dim); font-size:11.5px; padding:8px 0}
+
+  @media (max-width:680px){
+    .canvas{padding:14px 12px 32px}
+    .appbar{padding:8px 12px}
+    .report-title{font-size:21px}
+    .kpi-val{font-size:22px; white-space:normal; line-height:1.1; overflow-wrap:anywhere}
+    .kpi.alert-on .kpi-val{font-size:19px}
+    .kpi-val small{font-size:12px}
+    .kpi-sub{white-space:normal}
+    .visual{padding:10px 10px 8px}
+    .v-head{flex-wrap:wrap; gap:4px 10px}
+    .donut-layout{grid-template-columns:120px 1fr; gap:8px}
+    .donut-box{height:120px}
+    .node-head .tag{display:none}
+    .chart-box{height:170px}
+    .chart-box.tall{height:200px}
   }
-  .badge.ir{color:var(--warn); border-color:#5b441f; background:#2a1f0d}
-  .badge.ldr{color:#63d6ea; border-color:#1f4b55; background:#0c2229}
-  .badge.etat{color:var(--ok); border-color:#1d5040; background:#0e241d}
-  .badge.cmd{color:var(--accent); border-color:#22486f; background:#0d1e2e}
-  .badge.auto{color:var(--violet); border-color:#40316b; background:#1a1430}
-  .badge.systeme{color:var(--muted); border-color:#2a3947; background:#141d26}
-  .line .m{word-break:break-word}
-  .empty{color:var(--muted); font-size:13px; padding:14px 6px}
 
   #toast{
-    position:fixed; left:50%; bottom:24px; transform:translateX(-50%) translateY(20px);
-    background:#3a1a1f; color:#ffd7dc; border:1px solid #6d2b33; padding:10px 16px;
-    border-radius:10px; font-size:13px; opacity:0; pointer-events:none; transition:.2s; z-index:50;
+    position:fixed; left:50%; bottom:20px; transform:translateX(-50%) translateY(12px);
+    background:#2a1418; color:#ffd9db; border:1px solid #6d2b33; padding:8px 14px;
+    font-size:12.5px; opacity:0; pointer-events:none; transition:opacity .16s ease-out, transform .16s ease-out;
+    z-index:50; border-radius:var(--r); box-shadow:0 8px 24px rgba(0,0,0,.45);
   }
   #toast.show{opacity:1; transform:translateX(-50%) translateY(0)}
 </style>
 </head>
 <body>
+<div class="app">
+  <aside class="rail" aria-label="Navigation du rapport">
+    <div class="rail-logo" aria-hidden="true">◈</div>
+    <nav class="rail-nav">
+      <a class="rail-btn active" href="#overview" title="Vue d'ensemble" aria-label="Vue d'ensemble">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="8" height="8"/><rect x="13" y="3" width="8" height="5"/><rect x="13" y="10" width="8" height="11"/><rect x="3" y="13" width="8" height="8"/></svg>
+      </a>
+      <a class="rail-btn" href="#capteurs" title="Capteurs" aria-label="Capteurs">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 14.8V5a2 2 0 1 0-4 0v9.8a4 4 0 1 0 4 0Z"/></svg>
+      </a>
+      <a class="rail-btn" href="#architecture" title="Architecture" aria-label="Architecture">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="5" cy="12" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 12l10-6M7 12l10 6"/></svg>
+      </a>
+      <a class="rail-btn" href="#commandes" title="Commandes" aria-label="Commandes">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+      </a>
+      <a class="rail-btn" href="#journal" title="Journal" aria-label="Journal">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5h16v14H4zM8 9h8M8 13h8M8 17h5"/></svg>
+      </a>
+    </nav>
+    <div class="rail-foot"><span class="dot" id="d-store-rail" title="Stockage"></span></div>
+  </aside>
 
-<header>
-  <div class="brand">
-    <div class="logo">◈</div>
-    <div>
-      <h1>Projet IoT — Tableau de bord</h1>
-      <p>Publisher → HiveMQ → Subscriber · <span class="mono" id="flow">iot/actionneurs/cmd</span></p>
-    </div>
-  </div>
-  <div class="statusbar">
-    <span class="chip"><span class="dot" id="d-mqtt"></span><b id="c-mqtt">Broker…</b></span>
-    <span class="chip"><span class="dot" id="d-pub"></span><span id="c-pub">Publisher</span></span>
-    <span class="chip"><span class="dot" id="d-sub"></span><span id="c-sub">Subscriber</span></span>
-    <span class="chip"><span class="dot" id="d-store"></span><span id="c-store">Stockage…</span></span>
-  </div>
-</header>
-
-<main>
-  <section class="cards">
-    <article class="card servo">
-      <div class="label">Servo (volet) — angle actuel</div>
-      <div class="value" id="v-servo">0 <small>°</small></div>
-      <input type="range" id="servo" min="0" max="180" step="1" value="0" aria-label="Angle du servo">
-      <div class="scale"><span>0 · fermé</span><span>90</span><span>180 · ouvert</span></div>
-      <div class="hint" id="servo-cible">Position rapportée par le subscriber</div>
-      <div class="row" style="margin-top:12px">
-        <button data-angle="0">Fermer (0°)</button>
-        <button data-angle="90" class="primary">Mi-ouvert (90°)</button>
-        <button data-angle="180">Ouvrir (180°)</button>
+  <div class="workspace">
+    <header class="appbar">
+      <div class="app-title">
+        <h1>SmartSense AI</h1>
+        <span class="mono">device01</span>
       </div>
-    </article>
-
-    <article class="card">
-      <div class="label">Lampe</div>
-      <div class="value off" id="v-lampe">Éteinte</div>
-      <div class="hint">Rapportée par le subscriber</div>
-    </article>
-
-    <article class="card">
-      <div class="label">Relais</div>
-      <div class="value off" id="v-relais">Ouvert</div>
-      <div class="hint">Rapporté par le subscriber</div>
-    </article>
-
-    <article class="card">
-      <div class="label">Luminosité (LDR)</div>
-      <div class="value" id="v-ldr">—</div>
-      <div class="bar"><span id="b-ldr"></span></div>
-      <div class="hint" id="h-ldr">En attente du publisher</div>
-    </article>
-  </section>
-
-  <section class="panel devices">
-    <h2>Appareils connectés</h2>
-    <div class="dev-grid">
-      <div class="dev" id="dev-pub">
-        <div class="dev-head"><span class="dot" id="dd-pub"></span><b>Publisher</b><span class="tag">ESP32 · Wokwi</span></div>
-        <div class="dev-state wait" id="ds-pub">En attente de données…</div>
-        <div class="dev-meta mono">publie : iot/ir/code · iot/capteurs/ldr</div>
-        <div class="dev-meta" id="dm-pub">&nbsp;</div>
+      <div class="app-tools">
+        <span class="s-chip"><span class="dot" id="d-mqtt"></span><span id="c-mqtt">Mosquitto…</span></span>
+        <span class="s-chip"><span class="dot" id="d-pub"></span><span id="c-pub">Publisher</span></span>
+        <span class="s-chip"><span class="dot" id="d-sub"></span><span id="c-sub">Subscriber</span></span>
+        <span class="s-chip"><span class="dot" id="d-store"></span><span id="c-store">Stockage…</span></span>
+        <span class="clock mono" id="clock">--:--:--</span>
       </div>
-      <div class="dev" id="dev-sub">
-        <div class="dev-head"><span class="dot" id="dd-sub"></span><b>Subscriber</b><span class="tag">ESP32 · Wokwi</span></div>
-        <div class="dev-state wait" id="ds-sub">En attente d'un état…</div>
-        <div class="dev-meta mono">écoute : iot/actionneurs/cmd · publie : iot/actionneurs/etat</div>
-        <div class="dev-meta" id="dm-sub">&nbsp;</div>
-      </div>
-    </div>
-  </section>
+    </header>
 
-  <div class="panels">
-    <div>
-      <div class="panel">
-        <h2>Envoyer une commande au subscriber</h2>
+    <main class="canvas">
+      <section class="report-head" id="overview">
+        <div>
+          <p class="eyebrow">Supervision de salle · <span class="mono" id="flow">smartsense/device01/command</span></p>
+          <h2 class="report-title">Vue d'ensemble</h2>
+        </div>
+        <div class="slicer" role="group" aria-label="Période affichée">
+          <button data-window="30">30 s</button>
+          <button data-window="60">1 min</button>
+          <button data-window="180" class="active">3 min</button>
+          <button data-window="360">6 min</button>
+        </div>
+      </section>
 
-        <div class="group">
-          <div class="gname"><span>Lampe</span></div>
-          <div class="row">
-            <button data-cmd="lampe" data-valeur="true">Allumer</button>
-            <button data-cmd="lampe" data-valeur="false">Éteindre</button>
+      <section class="kpis" aria-label="Indicateurs clés">
+        <div class="kpi">
+          <div class="kpi-top"><span class="kpi-label">Température</span><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 14.8V5a2 2 0 1 0-4 0v9.8a4 4 0 1 0 4 0Z"/></svg></span></div>
+          <div class="kpi-val" id="v-temp">—</div>
+          <div class="bar"><span id="b-temp"></span></div>
+          <div class="kpi-sub" id="h-temp">En attente du publisher</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-top"><span class="kpi-label">Humidité</span><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3s6 6.5 6 11a6 6 0 1 1-12 0c0-4.5 6-11 6-11Z"/></svg></span></div>
+          <div class="kpi-val" id="v-hum">—</div>
+          <div class="bar hum"><span id="b-hum"></span></div>
+          <div class="kpi-sub" id="h-hum">En attente du publisher</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-top"><span class="kpi-label">Pression</span><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 12l4-4"/></svg></span></div>
+          <div class="kpi-val" id="v-pres">—</div>
+          <div class="bar pres"><span id="b-pres"></span></div>
+          <div class="kpi-sub" id="h-pres">En attente du publisher</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-top"><span class="kpi-label">Luminosité (potentiomètre)</span><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg></span></div>
+          <div class="kpi-val" id="v-bright">—</div>
+          <div class="bar seuil"><span id="b-bright"></span></div>
+          <div class="kpi-sub" id="h-bright">En attente du publisher</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-top"><span class="kpi-label">Mouvement (PIR)</span><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="5" r="2"/><path d="M9 21l1.5-6L8 13l1-4 3-1 3 2 2 4M10.5 15L13 21"/></svg></span></div>
+          <div class="kpi-val" id="v-motion">—</div>
+          <div class="kpi-sub" id="h-motion">Compteur : —</div>
+        </div>
+        <div class="kpi" id="kpi-alert">
+          <div class="kpi-top"><span class="kpi-label">État du système</span><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l9 16H3L12 3Z"/><path d="M12 9v5M12 17h.01"/></svg></span></div>
+          <div class="kpi-val" id="v-alert">—</div>
+          <div class="kpi-sub" id="h-alert">Aucune alerte</div>
+        </div>
+      </section>
+
+      <section class="report-grid" id="capteurs">
+        <article class="visual span-8">
+          <div class="v-head">
+            <h3>Température vs seuil</h3>
+            <div class="legend">
+              <span><i style="background:#f2c811"></i>Température</span>
+              <span><i style="background:#3fb984"></i>Seuil</span>
+            </div>
           </div>
-        </div>
-
-        <div class="group">
-          <div class="gname"><span>Relais</span></div>
-          <div class="row">
-            <button data-cmd="relais" data-valeur="true">Fermer</button>
-            <button data-cmd="relais" data-valeur="false">Ouvrir</button>
+          <div class="chart-box tall">
+            <canvas id="chart-temp" aria-label="Courbe température et seuil"></canvas>
+            <div class="chart-tip" id="chart-tip"></div>
           </div>
-        </div>
-
-        <div class="group">
-          <div class="gname"><span>Servo — angle 0 à 180</span><span class="mono" id="servo-lbl">0°</span></div>
-          <div class="row">
-            <input type="range" id="servo-cmd" min="0" max="180" step="1" value="0" style="flex:1; min-width:180px">
-            <button class="primary" id="servo-send">Envoyer</button>
+          <div class="v-foot">
+            <span>Min <b id="temp-min">—</b></span>
+            <span>Moyenne <b id="temp-avg">—</b></span>
+            <span>Max <b id="temp-max">—</b></span>
+            <span>Échantillons <b id="sample-count">0</b></span>
           </div>
-        </div>
+        </article>
 
-        <div class="group">
-          <div class="gname"><span>Buzzer</span></div>
-          <div class="row"><button data-cmd="buzzer">Bip</button></div>
-        </div>
+        <article class="visual span-4">
+          <div class="v-head">
+            <h3>Activité IA détectée</h3>
+            <span class="v-note"><span class="mono" id="ai-current">—</span></span>
+          </div>
+          <div class="donut-layout">
+            <div class="donut-box">
+              <canvas id="chart-donut" aria-label="Répartition des activités IA"></canvas>
+              <div class="donut-center"><b id="donut-total">0</b><span>mesures</span></div>
+            </div>
+            <ul class="donut-legend" id="donut-legend"></ul>
+          </div>
+        </article>
 
-        <div class="last" id="last-cmd">Aucune commande envoyée pour le moment.</div>
-      </div>
+        <article class="visual span-4">
+          <div class="v-head"><h3>Humidité</h3><span class="v-note"><span class="mono" id="hum-note">—</span> %</span></div>
+          <div class="chart-box"><canvas id="chart-hum" aria-label="Courbe humidité"></canvas></div>
+        </article>
 
-      <div class="panel">
-        <h2>Télécommande IR (simule le publisher)</h2>
-        <div class="row" id="ir-buttons"></div>
-        <div class="last">Chaque appui publie sur <span class="mono">iot/ir/code</span> ; le serveur traduit le code puis envoie l'ordre au subscriber.</div>
-      </div>
-    </div>
+        <article class="visual span-4">
+          <div class="v-head"><h3>Pression</h3><span class="v-note"><span class="mono" id="pres-note">—</span> hPa</span></div>
+          <div class="chart-box"><canvas id="chart-pres" aria-label="Courbe pression"></canvas></div>
+        </article>
 
-    <div class="panel">
-      <h2>Journal temps réel</h2>
-      <div class="log" id="log"><div class="empty">Aucun message pour le moment…</div></div>
-    </div>
+        <article class="visual span-4">
+          <div class="v-head"><h3>Mouvement (PIR)</h3><span class="v-note"><span class="mono" id="motion-note">—</span></span></div>
+          <div class="chart-box"><canvas id="chart-motion" aria-label="Historique des mouvements"></canvas></div>
+        </article>
+
+        <article class="visual span-12 flow-panel" id="architecture">
+          <div class="v-head"><h3>Architecture en direct</h3><span class="v-note mono">smartsense/device01/#</span></div>
+          <div class="flow">
+            <div class="node" id="dev-pub">
+              <div class="node-head"><span class="dot" id="dd-pub"></span>Publisher<span class="tag">ESP32 · capteurs</span></div>
+              <div class="node-state" id="ds-pub">En attente de télémétrie…</div>
+              <div class="node-meta mono">→ telemetry · alert</div>
+              <div class="node-meta" id="dm-pub">&nbsp;</div>
+            </div>
+            <div class="flow-link" aria-hidden="true"></div>
+            <div class="node broker" id="dev-brk">
+              <div class="node-head"><span class="dot" id="dd-brk"></span>Mosquitto<span class="tag">Broker MQTT</span></div>
+              <div class="node-state" id="ds-brk">Connexion…</div>
+              <div class="node-meta mono" id="dm-brk">127.0.0.1:1883</div>
+            </div>
+            <div class="flow-link" aria-hidden="true"></div>
+            <div class="node" id="dev-sub">
+              <div class="node-head"><span class="dot" id="dd-sub"></span>Subscriber<span class="tag">ESP32 · actionneurs</span></div>
+              <div class="node-state" id="ds-sub">En attente d'un état…</div>
+              <div class="node-meta mono">← command · → status</div>
+              <div class="node-meta" id="dm-sub">&nbsp;</div>
+            </div>
+          </div>
+        </article>
+
+        <article class="visual span-12" id="ia">
+          <div class="v-head">
+            <h3>IA — Prédiction, anomalies &amp; recommandations</h3>
+            <span class="v-note"><span class="mono" id="ia-mode">En attente du service IA…</span></span>
+          </div>
+          <div class="ia-grid">
+            <div class="ia-card" id="ia-temp-card">
+              <div class="ia-k">1. Prédiction température (dépassement du seuil)</div>
+              <div class="ia-v" id="ia-temp-val">—</div>
+              <div class="ia-d" id="ia-temp-detail">En attente du service IA…</div>
+            </div>
+            <div class="ia-card" id="ia-motion-card">
+              <div class="ia-k">2. Anomalie de mouvement (PIR / heure)</div>
+              <div class="ia-v" id="ia-motion-val">—</div>
+              <div class="ia-d" id="ia-motion-detail">En attente du service IA…</div>
+            </div>
+            <div class="ia-card">
+              <div class="ia-k">3. Recommandations d'automatisation</div>
+              <ul class="ia-recs" id="ia-recs"><li class="empty">Collecte en cours…</li></ul>
+              <div class="ia-d" id="ia-collect" style="margin-top:6px"></div>
+            </div>
+          </div>
+        </article>
+
+        <article class="visual span-4" id="commandes">
+          <div class="v-head"><h3>Commandes actionneurs</h3><span class="v-note">Subscriber</span></div>
+          <div class="group">
+            <div class="gname"><span>Mode</span><span class="mono" id="mode-lbl">—</span></div>
+            <div class="seg">
+              <button id="mode-auto">Auto</button>
+              <button id="mode-manual">Manuel</button>
+            </div>
+          </div>
+          <div class="group">
+            <div class="gname"><span>Éclairage (smart lighting)</span><span class="mono" id="light-lbl">—</span></div>
+            <div class="row">
+              <button id="light-on">Allumer</button>
+              <button id="light-off">Éteindre</button>
+            </div>
+            <div class="row" style="margin-top:6px">
+              <input type="range" id="brightness" min="0" max="100" step="1" value="0" aria-label="Luminosité de la lampe">
+              <button id="brightness-send">Appliquer</button>
+              <button id="brightness-pot" title="Reprendre la valeur du potentiomètre">Pot</button>
+            </div>
+          </div>
+          <div class="group">
+            <div class="gname"><span>Porte automatique (servo)</span><span class="mono" id="servo-lbl">—</span></div>
+            <div class="row">
+              <input type="range" id="servo" min="0" max="180" step="1" value="0" aria-label="Angle du servo">
+              <button id="servo-send">Envoyer</button>
+            </div>
+            <div class="row" style="margin-top:6px">
+              <button data-angle="0">Fermer (0°)</button>
+              <button data-angle="90">Ouvrir (90°)</button>
+              <button data-angle="180">180°</button>
+            </div>
+          </div>
+          <div class="group">
+            <div class="gname"><span>Seuil température</span><span class="mono" id="threshold-lbl">—</span></div>
+            <div class="row">
+              <input type="number" id="threshold" min="15" max="40" step="0.5" value="30" aria-label="Seuil de température">
+              <button id="threshold-send">Envoyer</button>
+            </div>
+          </div>
+          <div class="group">
+            <div class="gname"><span>Buzzer</span><span class="mono" id="buzzer-lbl">—</span></div>
+            <div class="row"><button id="buzzer">Bip</button></div>
+          </div>
+          <div class="last" id="last-cmd">Aucune commande envoyée pour le moment.</div>
+        </article>
+
+        <article class="visual span-4">
+          <div class="v-head"><h3>Alertes et IA</h3><span class="v-note">→ topic ai</span></div>
+          <div class="alert-box" id="alert-box">En attente de la télémétrie…</div>
+          <div class="group">
+            <div class="gname"><span>Simuler un résultat IA</span></div>
+            <div class="row">
+              <select id="ai-activity" aria-label="Activité IA"></select>
+              <label class="check"><input type="checkbox" id="ai-anomaly"> Anomalie</label>
+              <button class="primary" id="ai-send">Publier</button>
+            </div>
+          </div>
+          <ul class="alert-list" id="alert-list" style="list-style:none;margin:10px 0 0;padding:0"></ul>
+        </article>
+
+        <article class="visual span-4" id="journal">
+          <div class="v-head"><h3>Journal temps réel</h3><span class="v-note" id="event-count">0 événements</span></div>
+          <div class="log" id="log"><div class="empty">Aucun message pour le moment…</div></div>
+        </article>
+      </section>
+    </main>
   </div>
-</main>
+</div>
 
 <div id="toast"></div>
 
 <script>
 const $ = (s) => document.querySelector(s);
+const $$ = (s) => Array.from(document.querySelectorAll(s));
 let dernierLog = "";
-let irConstruit = false;
 let sliderOccupe = false;
-let sliderCmdOccupe = false;
+let brightnessOccupe = false;
+let thresholdOccupe = false;
+let dernierEtat = null;
+let fenetreSecondes = 180;
+let hoverIndex = -1;
+let pointsAffiches = [];
+let dernieresRecsIa = [];
+
+const COLORS = {
+  gold:'#f2c811', ok:'#3fb984', bad:'#e5484d', info:'#5aa9e6',
+  warn:'#f0a33a', txt:'#e8ecf2', muted:'#8f99a8', dim:'#5f6a7a',
+  grid:'#232a34', well:'#101318', line:'#2a303a'
+};
+const ACTIVITY_COLORS = {
+  'moving':'#f2c811',
+  'likely_occupied':'#5aa9e6',
+  'sleeping':'#9fb0c7',
+  'likely_empty':'#586273',
+  'inconnue':'#3a4250'
+};
 
 function esc(v){
   return String(v).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -293,12 +613,10 @@ function toast(msg){
   toast.t = setTimeout(() => el.classList.remove('show'), 3200);
 }
 
-async function envoyer(url, corps){
+async function poster(url, corps){
   try{
     const r = await fetch(url, {
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body: JSON.stringify(corps),
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(corps)
     });
     const j = await r.json().catch(() => ({}));
     if(!r.ok || !j.ok) toast(j.erreur || 'Commande refusée');
@@ -307,43 +625,38 @@ async function envoyer(url, corps){
 }
 
 function chip(dotId, texteId, ok, texte){
-  const d = document.getElementById(dotId);
-  d.className = 'dot ' + (ok ? 'ok' : 'bad');
+  document.getElementById(dotId).className = 'dot ' + (ok ? 'ok' : 'bad');
   document.getElementById(texteId).textContent = texte;
-}
-
-function appareil(id, info, texteOn, texteOff, meta){
-  const boite = $('#dev-' + id);
-  const etatEl = $('#ds-' + id);
-  const dot = $('#dd-' + id);
-
-  boite.classList.toggle('up', info.actif);
-  boite.classList.toggle('down', !info.actif && info.il_y_a !== null);
-  dot.className = 'dot ' + (info.actif ? 'ok' : (info.il_y_a === null ? 'warn' : 'bad'));
-  etatEl.className = 'dev-state ' + (info.actif ? 'up' : (info.il_y_a === null ? 'wait' : 'down'));
-  etatEl.textContent = info.actif ? texteOn : texteOff;
-  $('#dm-' + id).textContent = meta;
 }
 
 function ilYa(sec){
   if(sec === null || sec === undefined) return 'jamais vu';
-  if(sec < 60) return 'vu il y a ' + sec + ' s';
-  if(sec < 3600) return 'vu il y a ' + Math.round(sec/60) + ' min';
-  return 'vu il y a ' + Math.round(sec/3600) + ' h';
+  if(sec < 60) return 'il y a ' + sec + ' s';
+  if(sec < 3600) return 'il y a ' + Math.round(sec/60) + ' min';
+  return 'il y a ' + Math.round(sec/3600) + ' h';
+}
+
+function node(id, info, texteOn, texteOff, meta){
+  const box = $('#dev-' + id);
+  const st = $('#ds-' + id);
+  box.classList.toggle('up', info.actif);
+  box.classList.toggle('down', !info.actif && info.il_y_a !== null);
+  $('#dd-' + id).className = 'dot ' + (info.actif ? 'ok' : (info.il_y_a === null ? 'warn' : 'bad'));
+  st.className = 'node-state ' + (info.actif ? 'up' : (info.il_y_a === null ? '' : 'down'));
+  st.textContent = info.actif ? texteOn : texteOff;
+  $('#dm-' + id).textContent = meta;
 }
 
 function badge(t){
-  const alias = {commande_ir:'ir', commande_web:'cmd', auto_lumiere:'auto'};
-  const nom = alias[t] || t;
-  const cls = ['ir','ldr','etat','cmd','auto','systeme'].includes(nom) ? nom : 'systeme';
-  return '<span class="badge ' + cls + '">' + esc(nom) + '</span>';
+  const cls = ['alert','cmd','ai','systeme'].includes(t) ? t : 'systeme';
+  return '<span class="badge ' + cls + '">' + esc(t) + '</span>';
 }
 
 function rendreLog(evts){
   const cle = evts.length + '|' + (evts[0] ? evts[0].t : 0);
   if(cle === dernierLog) return;
   dernierLog = cle;
-
+  $('#event-count').textContent = evts.length + ' événements';
   const box = $('#log');
   if(!evts.length){ box.innerHTML = '<div class="empty">Aucun message pour le moment…</div>'; return; }
   box.innerHTML = evts.map((e) =>
@@ -352,17 +665,262 @@ function rendreLog(evts){
   ).join('');
 }
 
-function rendreIr(table){
-  if(irConstruit) return;
-  irConstruit = true;
-  const box = $('#ir-buttons');
-  box.innerHTML = Object.entries(table).map(([code, cmd]) =>
-    '<button data-ir="' + esc(code) + '" title="Code IR ' + esc(code) + ' — publie sur iot/ir/code">' +
-    esc(cmd.label) + '<span class="ir-code mono">' + esc(code) + '</span></button>'
+/* ---------- Canvas helpers ---------- */
+
+function setupCanvas(canvas){
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if(!w || !h) return null;
+  if(canvas.width !== Math.round(w*dpr) || canvas.height !== Math.round(h*dpr)){
+    canvas.width = Math.round(w*dpr);
+    canvas.height = Math.round(h*dpr);
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,w,h);
+  return {ctx, w, h};
+}
+
+function bornes(values, extra){
+  let min = Math.min(...values), max = Math.max(...values);
+  if(!isFinite(min) || !isFinite(max)){ min = 0; max = 1; }
+  if(max - min < 0.5){ min -= 0.5; max += 0.5; }
+  const pad = (max - min) * 0.14;
+  min -= pad; max += pad;
+  const span = max - min;
+  const step = Math.pow(10, Math.floor(Math.log10(span / 4)));
+  const nice = [1, 2, 2.5, 5, 10].find((m) => span / (step * m) <= 6) || 10;
+  const tick = step * nice;
+  min = Math.floor(min / tick) * tick;
+  max = Math.ceil(max / tick) * tick;
+  if(extra && extra.minFloor !== undefined) min = Math.max(min, extra.minFloor);
+  const ticks = [];
+  for(let v = min; v <= max + tick/2; v += tick) ticks.push(v);
+  return {min, max, ticks, tick};
+}
+
+function drawEmpty(ctx, w, h, text){
+  ctx.fillStyle = COLORS.dim;
+  ctx.font = '11px Consolas, monospace';
+  ctx.fillText(text, 14, h/2 + 4);
+}
+
+function drawSeriesChart(canvas, points, series, opts){
+  const sc = setupCanvas(canvas);
+  if(!sc) return;
+  const {ctx, w, h} = sc;
+  const pad = {l:40, r:12, t:12, b:24};
+  const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
+  ctx.font = '10.5px Consolas, monospace';
+  ctx.lineWidth = 1;
+
+  if(!points || points.length < 2){ drawEmpty(ctx, w, h, 'En attente de données…'); return; }
+
+  const allVals = [];
+  series.forEach((s) => points.forEach((p) => allVals.push(p[s.key])));
+  const {min, max, ticks, tick} = bornes(allVals, opts);
+  const dec = tick < 0.1 ? 2 : (tick < 1 ? 1 : 0);
+
+  ticks.forEach((val) => {
+    const y = pad.t + ph * (1 - (val - min) / (max - min));
+    ctx.strokeStyle = COLORS.grid;
+    ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(pad.l + pw, y); ctx.stroke();
+    ctx.fillStyle = COLORS.dim;
+    ctx.textAlign = 'right';
+    ctx.fillText(opts.format ? opts.format(val, dec) : val.toFixed(dec), pad.l - 7, y + 3.5);
+    ctx.textAlign = 'left';
+  });
+
+  // Axe X : quelques heures
+  ctx.fillStyle = COLORS.dim;
+  const nbLabels = Math.min(4, points.length);
+  for(let i = 0; i < nbLabels; i++){
+    const idx = Math.round(i * (points.length - 1) / Math.max(1, nbLabels - 1));
+    const x = pad.l + pw * (idx / (points.length - 1));
+    const label = points[idx].heure;
+    ctx.textAlign = i === 0 ? 'left' : (i === nbLabels - 1 ? 'right' : 'center');
+    ctx.fillText(label, x, h - 7);
+  }
+  ctx.textAlign = 'left';
+
+  const xy = (p, key, i) => [
+    pad.l + pw * (i / (points.length - 1)),
+    pad.t + ph * (1 - (p[key] - min) / (max - min)),
+  ];
+
+  if(opts.hoverIndex !== undefined && opts.hoverIndex >= 0 && opts.hoverIndex < points.length){
+    const hx = pad.l + pw * (opts.hoverIndex / (points.length - 1));
+    ctx.strokeStyle = 'rgba(232,236,242,.28)';
+    ctx.setLineDash([3,3]);
+    ctx.beginPath(); ctx.moveTo(hx, pad.t); ctx.lineTo(hx, pad.t + ph); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  series.forEach((s) => {
+    if(s.fill){
+      const grad = ctx.createLinearGradient(0, pad.t, 0, pad.t + ph);
+      grad.addColorStop(0, s.fill);
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.beginPath();
+      points.forEach((p, i) => {
+        const [x, y] = xy(p, s.key, i);
+        if(i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.lineTo(pad.l + pw, pad.t + ph);
+      ctx.lineTo(pad.l, pad.t + ph);
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = s.width || 2;
+    if(s.dash) ctx.setLineDash(s.dash);
+    points.forEach((p, i) => {
+      const [x, y] = xy(p, s.key, i);
+      if(i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if(s.dot){
+      const dernier = points[points.length - 1];
+      const [lx, ly] = xy(dernier, s.key, points.length - 1);
+      ctx.beginPath(); ctx.fillStyle = 'rgba(255,255,255,.12)';
+      ctx.arc(lx, ly, 6, 0, Math.PI*2); ctx.fill();
+      ctx.beginPath(); ctx.fillStyle = s.color;
+      ctx.arc(lx, ly, 3, 0, Math.PI*2); ctx.fill();
+    }
+  });
+}
+
+function dessinerTemperature(points){
+  drawSeriesChart($('#chart-temp'), points, [
+    {key:'threshold', color:COLORS.ok, width:1.4, dash:[5,4]},
+    {key:'temperature', color:COLORS.gold, width:2.2, fill:'rgba(242,200,17,.20)', dot:true},
+  ], {format:(v)=>v.toFixed(0) + '°', hoverIndex});
+}
+
+function drawDonut(points){
+  const canvas = $('#chart-donut');
+  const sc = setupCanvas(canvas);
+  if(!sc) return;
+  const {ctx, w, h} = sc;
+
+  const counts = {};
+  points.forEach((p) => {
+    const a = p.activity || 'inconnue';
+    counts[a] = (counts[a] || 0) + 1;
+  });
+  const entrees = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  const total = points.length;
+  $('#donut-total').textContent = total;
+
+  const cx = w/2, cy = h/2, R = Math.min(w, h)/2 - 6, r = R * 0.62;
+  ctx.clearRect(0,0,w,h);
+
+  if(!entrees.length){
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI*2); ctx.strokeStyle = COLORS.grid; ctx.lineWidth = 14; ctx.stroke();
+    $('#donut-legend').innerHTML = '';
+    return;
+  }
+
+  let angle = -Math.PI/2;
+  entrees.forEach(([nom, n]) => {
+    const part = n / total;
+    const fin = angle + part * Math.PI * 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, angle, fin);
+    ctx.arc(cx, cy, r, fin, angle, true);
+    ctx.closePath();
+    ctx.fillStyle = ACTIVITY_COLORS[nom] || '#4b5563';
+    ctx.fill();
+    ctx.strokeStyle = COLORS.panel;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    angle = fin;
+  });
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI*2); ctx.fillStyle = COLORS.well; ctx.fill();
+
+  $('#donut-legend').innerHTML = entrees.map(([nom, n]) =>
+    '<li><i style="background:' + (ACTIVITY_COLORS[nom] || '#4b5563') + '"></i>' +
+    '<span>' + esc(nom) + '</span><b>' + Math.round(n / total * 100) + '%</b></li>'
   ).join('');
 }
 
-function rendreEtiquette(angle){ return angle + '°'; }
+function drawMotion(points){
+  const canvas = $('#chart-motion');
+  const sc = setupCanvas(canvas);
+  if(!sc) return;
+  const {ctx, w, h} = sc;
+  const pad = {l:30, r:10, t:10, b:22};
+  const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
+  ctx.font = '10.5px Consolas, monospace';
+
+  if(!points || points.length < 2){ drawEmpty(ctx, w, h, 'En attente de données…'); return; }
+
+  ctx.strokeStyle = COLORS.grid;
+  ctx.beginPath();
+  ctx.moveTo(pad.l, pad.t + ph/2); ctx.lineTo(pad.l + pw, pad.t + ph/2);
+  ctx.moveTo(pad.l, pad.t); ctx.lineTo(pad.l, pad.t + ph); ctx.lineTo(pad.l + pw, pad.t + ph);
+  ctx.stroke();
+  ctx.fillStyle = COLORS.dim;
+  ctx.fillText('1', pad.l - 9, pad.t + 8);
+  ctx.fillText('0', pad.l - 9, pad.t + ph + 2);
+
+  const barW = Math.max(1, pw / points.length - 1);
+  points.forEach((p, i) => {
+    const x = pad.l + pw * (i / (points.length - 1));
+    if(p.motion){
+      ctx.fillStyle = COLORS.gold;
+      ctx.fillRect(x, pad.t + 4, barW, ph - 6);
+    } else {
+      ctx.fillStyle = 'rgba(143,153,168,.22)';
+      ctx.fillRect(x, pad.t + ph - 3, barW, 3);
+    }
+  });
+
+  ctx.fillStyle = COLORS.dim;
+  ctx.fillText(points[0].heure, pad.l, h - 5);
+  ctx.textAlign = 'right';
+  ctx.fillText(points[points.length - 1].heure, pad.l + pw, h - 5);
+  ctx.textAlign = 'left';
+}
+
+function majSelectIa(activites){
+  const sel = $('#ai-activity');
+  const cle = (activites || []).join(',');
+  if(sel.dataset.construit === cle) return;
+  sel.dataset.construit = cle;
+  sel.innerHTML = (activites || []).map((a) =>
+    '<option value="' + esc(a) + '">' + esc(a) + '</option>'
+  ).join('');
+}
+
+function bougerHorloge(){
+  $('#clock').textContent = new Date().toLocaleTimeString('fr-FR', {hour12:false});
+}
+
+function filtrerPoints(points){
+  if(!points || !points.length) return [];
+  const fin = points[points.length - 1].t;
+  return points.filter((p) => fin - p.t <= fenetreSecondes + 1);
+}
+
+let dernierEtatRendu = null;
+function redessiner(){
+  if(!dernierEtatRendu) return;
+  const pts = pointsAffiches;
+  dessinerTemperature(pts);
+  drawDonut(pts);
+  drawSeriesChart($('#chart-hum'), pts,
+    [{key:'humidity', color:COLORS.info, width:2, fill:'rgba(90,169,230,.16)', dot:true}],
+    {minFloor:0, format:(v, d)=>v.toFixed(d)});
+  drawSeriesChart($('#chart-pres'), pts,
+    [{key:'pressure', color:'#c3ccd8', width:2, fill:'rgba(195,204,216,.10)', dot:true}],
+    {format:(v, d)=>v.toFixed(d)});
+  drawMotion(pts);
+}
 
 async function rafraichir(){
   let s;
@@ -373,10 +931,11 @@ async function rafraichir(){
     chip('d-mqtt','c-mqtt', false, 'Serveur hors ligne');
     return;
   }
+  dernierEtatRendu = s;
+  dernierEtat = s;
 
-  $("#flow").textContent = s.mqtt.topics.cmd;
-
-  chip('d-mqtt','c-mqtt', s.mqtt.connecte, 'MQTT · ' + s.mqtt.broker);
+  $('#flow').textContent = s.mqtt.topics.command;
+  chip('d-mqtt','c-mqtt', s.mqtt.connecte, 'Mosquitto · ' + s.mqtt.broker);
   chip('d-pub','c-pub', s.appareils.publisher.actif,
        'Publisher · ' + ilYa(s.appareils.publisher.il_y_a));
   chip('d-sub','c-sub', s.appareils.subscriber.actif,
@@ -384,112 +943,343 @@ async function rafraichir(){
 
   const st = s.stockage || {};
   const baseOk = st.mode === 'firebase';
-  chip('d-store', 'c-store', baseOk,
-    baseOk ? 'Firebase · ' + (st.synchronises || 0) + ' evts'
-           : 'Memoire · Firebase hors ligne');
-  const chipStore = $('#c-store').parentElement;
-  chipStore.title = baseOk
+  $('#d-store').className = 'dot ' + (baseOk ? 'ok' : 'warn');
+  $('#d-store-rail').className = 'dot ' + (baseOk ? 'ok' : 'warn');
+  $('#c-store').textContent = baseOk
+    ? 'Firebase · ' + (st.synchronises || 0) + ' evts'
+    : 'Mémoire · Firebase hors ligne';
+  $('#c-store').parentElement.title = baseOk
     ? 'Chemin ' + st.chemin + ' sur ' + st.base
-    : 'Raison : ' + (st.erreur || 'non configure');
+    : 'Raison : ' + (st.erreur || 'non configuré');
+  $('#d-store-rail').title = $('#c-store').parentElement.title;
 
-  appareil('pub', s.appareils.publisher,
-    'Connecté · données reçues il y a ' + s.appareils.publisher.il_y_a + ' s',
-    'Aucune donnée récente du publisher',
-    'Messages reçus : ' + ((s.compteurs.ir || 0) + (s.compteurs.ldr || 0)) + '  ·  Dernier code IR : ' + (s.etat.dernier_code || '—'));
+  // Broker
+  const brkUp = s.mqtt.connecte;
+  const devBrk = $('#dev-brk');
+  devBrk.classList.toggle('up', brkUp);
+  devBrk.classList.toggle('down', !brkUp);
+  $('#dd-brk').className = 'dot ' + (brkUp ? 'ok' : 'bad');
+  $('#ds-brk').className = 'node-state ' + (brkUp ? 'up' : 'down');
+  $('#ds-brk').textContent = brkUp ? 'Connecté · opérationnel' : 'Broker injoignable';
+  $('#dm-brk').textContent = s.mqtt.broker;
 
-  appareil('sub', s.appareils.subscriber,
-    'Connecté · état reçu ' + ilYa(s.appareils.subscriber.il_y_a).replace('vu ', ''),
+  node('pub', s.appareils.publisher,
+    'Connecté · télémétrie ' + ilYa(s.appareils.publisher.il_y_a),
+    'Aucune télémétrie récente',
+    'Messages : ' + (s.compteurs.telemetry || 0) + ' · Alertes : ' + (s.compteurs.alert || 0));
+  node('sub', s.appareils.subscriber,
+    'Connecté · état ' + ilYa(s.appareils.subscriber.il_y_a),
     (s.appareils.subscriber.il_y_a === null
-      ? 'Aucun état reçu depuis le démarrage du serveur'
-      : 'Silencieux (dernier état ' + ilYa(s.appareils.subscriber.il_y_a) + ')'),
-    'États reçus : ' + (s.compteurs.etat || 0) + '  ·  Ordres envoyés : ' + (s.compteurs.cmd || 0));
+      ? 'Aucun état reçu depuis le démarrage'
+      : 'Silencieux (' + ilYa(s.appareils.subscriber.il_y_a) + ')'),
+    'États : ' + (s.compteurs.status || 0) + ' · Ordres : ' + (s.compteurs.cmd || 0));
 
-  const e = s.etat;
+  const t = s.sensors || null;
+  const sub = s.status || {};
+  const box = $('#alert-box');
+  if(t){
+    $('#v-temp').innerHTML = Number(t.temperature).toFixed(1) + ' <small>°C</small>';
+    $('#b-temp').style.width = Math.max(0, Math.min(100, (Number(t.temperature) + 10) / 60 * 100)) + '%';
+    const depasse = Number(t.temperature) > Number(t.threshold);
+    $('#h-temp').textContent = (depasse ? 'Au-dessus' : 'Sous') + ' le seuil (' + Number(t.threshold).toFixed(1) + ' °C)';
+    $('#h-temp').className = 'kpi-sub ' + (depasse ? 'bad' : 'on');
 
-  const ls = $('#v-lampe');
-  ls.textContent = e.lampe ? 'Allumée' : 'Éteinte';
-  ls.className = 'value ' + (e.lampe ? 'on' : 'off');
+    $('#v-hum').innerHTML = Number(t.humidity).toFixed(0) + ' <small>%</small>';
+    $('#b-hum').style.width = Math.max(0, Math.min(100, Number(t.humidity))) + '%';
+    $('#h-hum').textContent = 'Dernière mesure ' + ilYa(s.appareils.publisher.il_y_a);
 
-  const rs = $('#v-relais');
-  rs.textContent = e.relais ? 'Fermé' : 'Ouvert';
-  rs.className = 'value ' + (e.relais ? 'on' : 'off');
+    $('#v-pres').innerHTML = Number(t.pressure).toFixed(1) + ' <small>hPa</small>';
+    $('#b-pres').style.width = Math.max(0, Math.min(100, (Number(t.pressure) - 950) / 150 * 100)) + '%';
+    $('#h-pres').textContent = 'Pression atmosphérique';
 
-  $('#v-ldr').textContent = e.ldr === null ? '—' : e.ldr;
-  $('#b-ldr').style.width = e.ldr === null ? '0' : Math.max(0, Math.min(100, e.ldr / 40.95)) + '%';
-  $('#h-ldr').textContent = e.ldr === null
-    ? 'En attente du publisher'
-    : (e.ldr > s.seuil ? 'Sombre (seuil ' : 'Clair (seuil ') + s.seuil + ')';
+    // Scenario 1 : luminosite reglee par le potentiometre + etat de la lampe.
+    const potBrut = t.pot != null ? Number(t.pot) : 0;
+    const potBright = t.brightness != null
+      ? Number(t.brightness)
+      : Math.round(potBrut * 100 / 4095);
+    const lampeOn = !!sub.light;
+    const lampeBr = sub.brightness != null ? Number(sub.brightness) : potBright;
+    $('#v-bright').innerHTML = potBright.toFixed(0) + ' <small>%</small>';
+    $('#b-bright').style.width = Math.max(0, Math.min(100, potBright)) + '%';
+    $('#h-bright').textContent = 'Lampe : ' + (lampeOn ? 'ON' : 'OFF') + ' · ' + lampeBr.toFixed(0) + ' %';
+    $('#h-bright').className = 'kpi-sub ' + (lampeOn ? 'on' : '');
 
-  $('#v-servo').innerHTML = Number(e.servo) + ' <small>°</small>';
-  if(!sliderOccupe) $('#servo').value = e.servo;
-  if(!sliderCmdOccupe) $('#servo-cmd').value = e.servo;
+    $('#v-motion').textContent = t.motion ? 'Mouvement' : 'Calme';
+    $('#v-motion').className = 'kpi-val ' + (t.motion ? 'on' : 'off');
+    $('#h-motion').textContent = 'Compteur : ' + (t.motion_count ?? 0);
 
+    // La telemetrie fait foi : un champ alert vide ou nul = pas d'alerte.
+    const code = (t.alert && t.alert !== 'cleared') ? t.alert : null;
+    if(code){
+      const message = (s.alert && s.alert.alert === code && s.alert.message)
+        ? s.alert.message
+        : (code === 'high_temperature' ? 'Température au-dessus du seuil' : 'Anomalie détectée par l\'IA');
+      $('#v-alert').textContent = code === 'high_temperature' ? 'Alerte température' : 'Anomalie IA';
+      $('#v-alert').className = 'kpi-val bad';
+      $('#h-alert').textContent = message;
+      $('#kpi-alert').classList.add('alert-on');
+      box.className = 'alert-box active';
+      box.textContent = 'ALERTE : ' + message;
+    } else {
+      $('#v-alert').textContent = 'Normal';
+      $('#v-alert').className = 'kpi-val on';
+      $('#h-alert').textContent = 'Aucune alerte active';
+      $('#kpi-alert').classList.remove('alert-on');
+      box.className = 'alert-box';
+      box.textContent = 'Aucune alerte. Le système fonctionne normalement.';
+    }
+  } else {
+    ['v-temp','v-hum','v-pres','v-bright','v-motion','v-alert'].forEach((id) => {
+      $('#' + id).textContent = '—';
+    });
+    $('.kpi-val#v-alert').className = 'kpi-val off';
+    $('#kpi-alert').classList.remove('alert-on');
+    box.className = 'alert-box';
+    box.textContent = 'En attente de la télémétrie du publisher…';
+  }
+
+  // Graphiques et statistiques
+  const pts = filtrerPoints(s.graphique || []);
+  pointsAffiches = pts;
+  $('#sample-count').textContent = pts.length;
+  if(pts.length){
+    const temps = pts.map((p) => Number(p.temperature));
+    const moy = temps.reduce((a, b) => a + b, 0) / temps.length;
+    $('#temp-min').textContent = Math.min(...temps).toFixed(1) + ' °C';
+    $('#temp-avg').textContent = moy.toFixed(1) + ' °C';
+    $('#temp-max').textContent = Math.max(...temps).toFixed(1) + ' °C';
+    $('#hum-note').textContent = Number(pts[pts.length - 1].humidity).toFixed(0);
+    $('#pres-note').textContent = Number(pts[pts.length - 1].pressure).toFixed(0);
+    const mvts = pts.filter((p) => p.motion).length;
+    $('#motion-note').textContent = mvts + ' actif' + (mvts > 1 ? 's' : '');
+  }
+  redessiner();
+
+  // Contrôles
+  $('#mode-lbl').textContent = sub.mode ? (sub.mode === 'auto' ? 'AUTO' : 'MANUEL') : '—';
+  $('#mode-auto').classList.toggle('active', sub.mode === 'auto');
+  $('#mode-manual').classList.toggle('active', sub.mode === 'manual');
+  // Scenario 1 : etat + luminosite de la lampe.
+  $('#light-lbl').textContent = sub.light === undefined
+    ? '—'
+    : ((sub.light ? 'ON' : 'OFF') + ' ' + (sub.brightness ?? 0) + '%');
+  $('#light-lbl').className = 'mono ' + (sub.light ? 'on' : 'off');
+  if(!brightnessOccupe && sub.brightness !== undefined){
+    $('#brightness').value = sub.brightness;
+  }
+  // Scenario 3 : etat de la porte + angle.
+  if(!sliderOccupe && sub.servo !== undefined){
+    $('#servo').value = sub.servo;
+    const ouvert = Number(sub.servo) > 0;
+    $('#servo-lbl').textContent = (ouvert ? 'OUVERT ' : 'FERMÉ ') + sub.servo + '°';
+  } else if(sub.servo === undefined){
+    $('#servo-lbl').textContent = '—';
+  }
+  // Scenario 4 : etat du buzzer d'alerte.
+  $('#buzzer-lbl').textContent = sub.buzzer === undefined ? '—' : (sub.buzzer ? 'ACTIF' : 'INACTIF');
+  $('#buzzer-lbl').className = 'mono ' + (sub.buzzer ? 'on' : 'off');
+  // Scenario 4 : seuil courant (reglable depuis le dashboard).
+  if(t && t.threshold !== undefined){
+    $('#threshold-lbl').textContent = Number(t.threshold).toFixed(1) + ' °C';
+    if(!thresholdOccupe && document.activeElement !== $('#threshold')){
+      $('#threshold').value = Number(t.threshold);
+    }
+  }
   if(s.derniere_commande){
     const d = s.derniere_commande;
     $('#last-cmd').innerHTML = 'Dernière commande · ' + esc(d.heure) +
       ' · <b>' + esc(d.origine) + '</b> → <span class="mono">' + esc(JSON.stringify(d.charge)) + '</span>';
-    $('#servo-cible').textContent = d.charge.action === 'servo'
-      ? 'Dernière cible envoyée : ' + d.charge.angle + '° à ' + d.heure
-      : 'Position rapportée par le subscriber';
   }
 
-  rendreIr(s.ir || {});
+  const ia = s.ai || {};
+  $('#ai-current').textContent = (ia.activity || 'inconnue') + (ia.anomaly ? ' · anomalie' : '');
+  majSelectIa(s.ai_activites);
+  if(s.ai_activites && s.ai_activites.includes(ia.activity) && !$('#ai-activity').dataset.touche){
+    $('#ai-activity').value = ia.activity;
+  }
+
+  // Panneau IA : prediction temperature, anomalie mouvement, recommandations.
+  const pred = ia.temperature_prediction || {};
+  const carteTemp = $('#ia-temp-card');
+  if(pred.exceeds_threshold === undefined){
+    carteTemp.className = 'ia-card';
+    $('#ia-temp-val').textContent = '—';
+    $('#ia-temp-val').className = 'ia-v';
+    $('#ia-temp-detail').textContent = 'En attente du service IA…';
+  } else {
+    const predOn = !!pred.exceeds_threshold;
+    const prob = Math.round(Number(pred.probability || 0) * 100);
+    carteTemp.className = 'ia-card' + (predOn ? ' warn' : '');
+    $('#ia-temp-val').textContent = predOn ? 'Dépassement prévu' : 'Pas de dépassement';
+    $('#ia-temp-val').className = 'ia-v ' + (predOn ? 'bad' : 'on');
+    $('#ia-temp-detail').textContent =
+      'Probabilité ' + prob + ' % · prévu ' + Number(pred.predicted_temperature ?? 0).toFixed(1) +
+      ' °C / seuil ' + Number(pred.threshold ?? 0).toFixed(1) + ' °C · horizon ' +
+      Number(pred.horizon_s ?? 0) + ' s · ' +
+      (pred.mode === 'modele' ? 'modèle IA (' + (pred.source || 'historique') + ')' : 'règle de secours');
+  }
+
+  const mouv = ia.motion_anomaly || {};
+  const carteMouv = $('#ia-motion-card');
+  if(mouv.detected === undefined){
+    carteMouv.className = 'ia-card';
+    $('#ia-motion-val').textContent = '—';
+    $('#ia-motion-val').className = 'ia-v';
+    $('#ia-motion-detail').textContent = 'En attente du service IA…';
+  } else {
+    const mouvOn = !!mouv.detected;
+    carteMouv.className = 'ia-card' + (mouvOn ? ' bad' : '');
+    $('#ia-motion-val').textContent = mouvOn ? 'Mouvement inhabituel' : 'Mouvement normal';
+    $('#ia-motion-val').className = 'ia-v ' + (mouvOn ? 'bad' : 'on');
+    let detailMouv =
+      'Heure ' + (mouv.hour ?? '—') + ' h · ' + (mouv.events_last_minute ?? 0) +
+      ' événement(s)/min (seuil rafale ' + (mouv.burst_limit ?? '—') + ') · historique ' +
+      (mouv.hour_events_history ?? 0) + ' à cette heure · ' + (mouv.reason || 'normal');
+    if(mouv.last_detected_at) detailMouv += ' · dernier ' + mouv.last_detected_at;
+    if(mouv.mode) detailMouv += ' · ' + (mouv.mode === 'modele' ? 'modèle IA' : 'règle de secours');
+    $('#ia-motion-detail').textContent = detailMouv;
+  }
+
+  const recs = ia.recommendations || [];
+  dernieresRecsIa = recs;
+  if(recs.length){
+    $('#ia-recs').innerHTML = recs.map((r, i) =>
+      '<li class="p' + esc(r.priorite || 3) + '"><div class="ia-r-title"><span>' +
+      esc(r.titre || 'Conseil') + '</span>' +
+      (r.commande ? '<button type="button" data-ia-cmd="' + i + '">Appliquer</button>' : '') +
+      '</div>' + esc(r.message || '') + '</li>'
+    ).join('');
+  } else {
+    $('#ia-recs').innerHTML = '<li class="empty">Aucune recommandation pour le moment…</li>';
+  }
+  const col = ia.collecte || {};
+  const mod = ia.model || {};
+  if(!ia.source || ia.source === 'aucune'){
+    $('#ia-mode').textContent = 'Service IA en attente';
+    $('#ia-collect').textContent = '';
+  } else {
+    $('#ia-mode').textContent = mod.charge
+      ? ('Modèle IA actif' + (mod.temperature_source ? ' · ' + mod.temperature_source : ''))
+      : 'Mode collecte (règles de secours)';
+    $('#ia-collect').textContent =
+      'Collecte : ' + (col.lignes ?? 0) + ' mesure(s) · ' +
+      (col.evenements_mouvement ?? 0) + ' événement(s) PIR' +
+      (ia.updated_at ? ' · MAJ ' + ia.updated_at : '');
+  }
+
+  const liste = $('#alert-list');
+  if(s.alertes && s.alertes.length){
+    liste.innerHTML = s.alertes.map((a) =>
+      '<li class="alert-item"><b>' + esc(a.heure) + '</b> · ' + esc(a.type) + ' — ' + esc(a.message) + '</li>'
+    ).join('');
+  } else {
+    liste.innerHTML = '<li class="empty">Aucune alerte reçue…</li>';
+  }
+
   rendreLog(s.evenements || []);
 }
 
-/* --- controles --- */
+/* ---------- Interactions ---------- */
+
+$('#mode-auto').addEventListener('click', () => poster('/api/commande', {action:'mode', mode:'auto'}));
+$('#mode-manual').addEventListener('click', () => poster('/api/commande', {action:'mode', mode:'manual'}));
+$('#light-on').addEventListener('click', () => poster('/api/commande', {action:'light', valeur:true}));
+$('#light-off').addEventListener('click', () => poster('/api/commande', {action:'light', valeur:false}));
+$('#brightness').addEventListener('input', (ev) => {
+  brightnessOccupe = true;
+  $('#light-lbl').textContent = ev.target.value + '%';
+});
+$('#brightness').addEventListener('change', (ev) => {
+  brightnessOccupe = false;
+  poster('/api/commande', {action:'brightness', valeur:Number(ev.target.value)});
+});
+$('#brightness-send').addEventListener('click', () => {
+  poster('/api/commande', {action:'brightness', valeur:Number($('#brightness').value)});
+});
+$('#brightness-pot').addEventListener('click', () => poster('/api/commande', {action:'brightness_pot'}));
+$('#threshold').addEventListener('focus', () => { thresholdOccupe = true; });
+$('#threshold').addEventListener('blur', () => { thresholdOccupe = false; });
+$('#threshold-send').addEventListener('click', () => {
+  poster('/api/commande', {action:'set_threshold', valeur:Number($('#threshold').value)});
+});
+$('#buzzer').addEventListener('click', () => poster('/api/commande', {action:'buzzer'}));
 
 $('#servo').addEventListener('input', (ev) => {
   sliderOccupe = true;
-  $('#v-servo').innerHTML = ev.target.value + ' <small>°</small>';
+  const ouvert = Number(ev.target.value) > 0;
+  $('#servo-lbl').textContent = (ouvert ? 'OUVERT ' : 'FERMÉ ') + ev.target.value + '°';
 });
 $('#servo').addEventListener('change', (ev) => {
   sliderOccupe = false;
-  envoyer('/api/commande', {action:'servo', angle:Number(ev.target.value)});
+  poster('/api/commande', {action:'servo', angle:Number(ev.target.value)});
 });
-
-$('#servo-cmd').addEventListener('input', (ev) => {
-  sliderCmdOccupe = true;
-  $('#servo-lbl').textContent = rendreEtiquette(ev.target.value);
-});
-$('#servo-cmd').addEventListener('change', () => { sliderCmdOccupe = false; });
-
 $('#servo-send').addEventListener('click', () => {
-  envoyer('/api/commande', {action:'servo', angle:Number($('#servo-cmd').value)});
+  poster('/api/commande', {action:'servo', angle:Number($('#servo').value)});
+});
+$$('[data-angle]').forEach((b) => {
+  b.addEventListener('click', () => poster('/api/commande', {action:'servo', angle:Number(b.dataset.angle)}));
 });
 
-document.querySelectorAll('[data-angle]').forEach((b) => {
-  b.addEventListener('click', () => envoyer('/api/commande', {action:'servo', angle:Number(b.dataset.angle)}));
+$('#ai-activity').addEventListener('change', () => { $('#ai-activity').dataset.touche = '1'; });
+$('#ai-send').addEventListener('click', () => {
+  poster('/api/ai', {activity: $('#ai-activity').value, anomaly: $('#ai-anomaly').checked});
+  delete $('#ai-activity').dataset.touche;
 });
 
-document.querySelectorAll('[data-cmd]').forEach((b) => {
+$('#ia-recs').addEventListener('click', (ev) => {
+  const bouton = ev.target.closest('[data-ia-cmd]');
+  if(!bouton) return;
+  const rec = dernieresRecsIa[Number(bouton.dataset.iaCmd)];
+  if(rec && rec.commande) poster('/api/commande', rec.commande);
+});
+
+$$('.slicer button').forEach((b) => {
   b.addEventListener('click', () => {
-    const corps = {action:b.dataset.cmd};
-    if(b.dataset.valeur !== undefined) corps.valeur = b.dataset.valeur === 'true';
-    envoyer('/api/commande', corps);
+    $$('.slicer button').forEach((x) => x.classList.remove('active'));
+    b.classList.add('active');
+    fenetreSecondes = Number(b.dataset.window);
+    if(dernierEtat){
+      pointsAffiches = filtrerPoints(dernierEtat.graphique || []);
+      $('#sample-count').textContent = pointsAffiches.length;
+      redessiner();
+    }
   });
 });
 
-$('#ir-buttons').addEventListener('click', (ev) => {
-  const b = ev.target.closest('[data-ir]');
-  if(b) envoyer('/api/ir', {code:b.dataset.ir});
+$$('.rail-btn').forEach((b) => {
+  b.addEventListener('click', () => {
+    $$('.rail-btn').forEach((x) => x.classList.remove('active'));
+    b.classList.add('active');
+  });
 });
 
-async function amorcerHistorique(){
-  try{
-    const r = await fetch('/api/historique', {cache:'no-store'});
-    const j = await r.json();
-    if(dernierLog === '' && j.evenements && j.evenements.length){
-      dernierLog = 'historique';
-      $('#log').innerHTML = j.evenements.map((e) =>
-        '<div class="line"><span class="t">' + esc(e.heure || '—') + '</span>' + badge(e.type) +
-        '<span class="m">' + esc(e.message) + '</span></div>'
-      ).join('');
-    }
-  }catch(e){ /* historique facultatif */ }
-}
+// Tooltip et curseur sur le graphique principal
+const tempCanvas = $('#chart-temp');
+tempCanvas.addEventListener('mousemove', (ev) => {
+  if(pointsAffiches.length < 2) return;
+  const rect = tempCanvas.getBoundingClientRect();
+  const padL = 40, padR = 12;
+  const pw = rect.width - padL - padR;
+  const ratio = Math.max(0, Math.min(1, (ev.clientX - rect.left - padL) / pw));
+  hoverIndex = Math.round(ratio * (pointsAffiches.length - 1));
+  const p = pointsAffiches[hoverIndex];
+  const tip = $('#chart-tip');
+  tip.innerHTML = esc(p.heure) + ' · <b>' + Number(p.temperature).toFixed(1) + ' °C</b> · seuil ' + Number(p.threshold).toFixed(1) + ' °C';
+  tip.style.left = (padL + ratio * pw) + 'px';
+  tip.style.top = '22px';
+  tip.style.opacity = '1';
+  redessiner();
+});
+tempCanvas.addEventListener('mouseleave', () => {
+  hoverIndex = -1;
+  $('#chart-tip').style.opacity = '0';
+  redessiner();
+});
 
-amorcerHistorique();
+window.addEventListener('resize', redessiner);
+
+bougerHorloge();
+setInterval(bougerHorloge, 1000);
 rafraichir();
 setInterval(rafraichir, 1500);
 </script>

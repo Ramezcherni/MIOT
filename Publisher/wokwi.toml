@@ -1,5 +1,17 @@
-
 [wokwi]
 version = 1
 firmware = ".pio/build/esp32dev/firmware.bin"
 elf = ".pio/build/esp32dev/firmware.elf"
+
+# Puce custom BME280 (adresse I2C 0x77) utilisee par diagram.json (chip-bme280).
+# Le binaire bme280.chip.wasm est compile depuis bme280.chip.c :
+#   wokwi-cli chip compile bme280.chip.c
+[[chip]]
+name = "bme280"
+binary = "bme280.chip.wasm"
+
+# La passerelle Wokwi (incluse dans Wokwi for VS Code) laisse l'ESP32
+# simule joindre le PC via "host.wokwi.internal" (voir MQTT_HOST dans src/main.cpp).
+# Si la passerelle integree ne repond pas, lancer wokwigw et decommenter :
+# [net]
+# gateway = "ws://localhost:9011"

@@ -1,0 +1,36 @@
+{
+  "name": "bme280",
+  "author": "Vicky Sigler",
+  "pins": [
+    "SCL",
+    "SDA",
+    "VCC",
+    "GND"
+  ],
+  "controls": [
+    {
+      "id": "temperature",
+      "label": "Temperature [*C]",
+      "type": "range",
+      "min": -40,
+      "max": 65,
+      "step": 0.125
+    },
+    {
+      "id": "humidity",
+      "label": "Humidity [%]",
+      "type": "range",
+      "min": 0,
+      "max": 100,
+      "step": 1
+    },
+    {
+      "id": "pressure",
+      "label": "Pressure [hPa]",
+      "type": "range",
+      "min": 300,
+      "max": 1100,
+      "step": 1
+    }
+  ]
+}

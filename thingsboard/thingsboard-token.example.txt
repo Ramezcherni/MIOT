@@ -1,0 +1,8 @@
+# Copie ce fichier en thingsboard-token-publisher.txt et colle le jeton d'acces
+# de l'appareil ThingsBoard Publisher (Devices -> appareil Publisher -> Copy access token).
+# Puis copie-le en thingsboard-token-subscriber.txt pour l'appareil Subscriber.
+# Tu peux aussi coller directement la commande curl ou l'URL ThingsBoard :
+# le forwarder extrait le jeton automatiquement.
+# Ces fichiers sont ignores par Git : ne commit jamais un vrai jeton.
+#
+# Ancien mode mono-appareil (compatibilite) : thingsboard-token.txt

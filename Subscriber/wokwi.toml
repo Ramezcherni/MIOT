@@ -1,5 +1,10 @@
-
 [wokwi]
 version = 1
 firmware = ".pio/build/esp32dev/firmware.bin"
 elf = ".pio/build/esp32dev/firmware.elf"
+
+# La passerelle Wokwi (incluse dans Wokwi for VS Code) laisse l'ESP32
+# simule joindre le PC via "host.wokwi.internal" (voir MQTT_HOST dans src/main.cpp).
+# Si la passerelle integree ne repond pas, lancer wokwigw et decommenter :
+# [net]
+# gateway = "ws://localhost:9011"

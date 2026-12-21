@@ -1,0 +1,23 @@
+SmartSense AI - rapport d'entrainement
+======================================
+
+Lignes : 2500
+Precision globale : 87.60%
+
+                 precision    recall  f1-score   support
+
+   likely_empty       0.89      0.89      0.89       141
+likely_occupied       0.82      0.83      0.83       152
+         moving       0.82      0.82      0.82       101
+       sleeping       0.98      0.98      0.98       106
+
+       accuracy                           0.88       500
+      macro avg       0.88      0.88      0.88       500
+   weighted avg       0.88      0.88      0.88       500
+
+Matrice de confusion :
+                 likely_empty  likely_occupied  moving  sleeping
+likely_empty              125               16       0         0
+likely_occupied            10              126      16         0
+moving                      5               11      83         2
+sleeping                    0                0       2       104

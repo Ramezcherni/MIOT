@@ -1,17 +1,13 @@
 #!/usr/bin/env python3
 """
-Serveur du projet IoT (publisher / broker / subscriber) + tableau de bord.
+Serveur SmartSense AI : Mosquitto local + tableau de bord web.
 
-Flux :
-    Publisher  --iot/ir/code-->          HiveMQ
-    Publisher  --iot/capteurs/ldr-->     HiveMQ
-    HiveMQ     --iot/actionneurs/cmd-->  Subscriber
-    Subscriber --iot/actionneurs/etat--> HiveMQ
-
-Ce serveur est abonne aux topics du publisher et du subscriber, traduit les
-codes IR en ordres (exemple : le servo), publie ces ordres vers le subscriber,
-enregistre les evenements dans Firebase Realtime Database et sert un tableau
-de bord web.
+Flux MQTT (broker Mosquitto local, port 1883) :
+    Publisher  --smartsense/device01/telemetry--> serveur + Subscriber
+    Publisher  --smartsense/device01/alert----->  serveur
+    Subscriber --smartsense/device01/status---->  serveur (retained)
+    serveur    --smartsense/device01/command--->  Subscriber
+    serveur    --smartsense/device01/ai-------->  Publisher
 
 Lancement :
     pip install -r requirements.txt
@@ -19,8 +15,8 @@ Lancement :
     -> http://localhost:5000
 
 Variables d'environnement (facultatives) :
-    MQTT_HOST (broker.hivemq.com), MQTT_PORT (1883), HTTP_PORT (5000),
-    SEUIL_SOMBRE (2500), FIREBASE_CLE, FIREBASE_URL, FIREBASE_PATH.
+    MQTT_HOST (127.0.0.1), MQTT_PORT (1883), HTTP_PORT (5000),
+    DEVICE_ID (device01), FIREBASE_CLE, FIREBASE_URL, FIREBASE_PATH.
 """
 
 import json
@@ -47,43 +43,29 @@ except ImportError:  # le serveur fonctionne encore en memoire
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-MQTT_HOST = os.environ.get("MQTT_HOST", "broker.hivemq.com")
+# Mosquitto tourne sur le PC (voir mosquitto/mosquitto.conf).
+MQTT_HOST = os.environ.get("MQTT_HOST", "127.0.0.1")
 MQTT_PORT = int(os.environ.get("MQTT_PORT", "1883"))
 HTTP_PORT = int(os.environ.get("HTTP_PORT", "5000"))
-SEUIL_SOMBRE = int(os.environ.get("SEUIL_SOMBRE", "2500"))
+DEVICE_ID = os.environ.get("DEVICE_ID", "device01")
 
-TOPIC_IR = "iot/ir/code"
-TOPIC_LDR = "iot/capteurs/ldr"
-TOPIC_ETAT = "iot/actionneurs/etat"
-TOPIC_CMD = "iot/actionneurs/cmd"
+BASE_TOPIC = f"smartsense/{DEVICE_ID}"
+TOPIC_TELEMETRY = f"{BASE_TOPIC}/telemetry"
+TOPIC_ALERT = f"{BASE_TOPIC}/alert"
+TOPIC_STATUS = f"{BASE_TOPIC}/status"
+TOPIC_COMMAND = f"{BASE_TOPIC}/command"
+TOPIC_AI = f"{BASE_TOPIC}/ai"
 
-# Table des telecommandes : un code IR par action du subscriber.
-# Le publisher n'a pas de table a lui : il relaie le code brut de la
-# telecommande, la traduction se fait ici (comme dans cerveau.js).
-# Chaque action du tableau de bord a donc aussi son code physique.
-TABLE_IR = {
-    "FF16E9": {"action": "lampe", "valeur": True, "label": "Lampe ON"}, # button 0
-    "FF0CF3": {"action": "lampe", "valeur": False, "label": "Lampe OFF"}, # button 1
-    "FF5EA1": {"action": "relais", "valeur": True, "label": "Relais ON"},#button 3
-    "FF18E7": {"action": "relais", "valeur": False, "label": "Relais OFF"}, # button 2
-    "FF1CE3": {"action": "servo", "angle": 90, "label": "Servo 90"},#button 5
-    "FF08F7": {"action": "servo", "angle": 0, "label": "Servo 0"}, #button 4
-    # Code libre releve sur la telecommande du projet ; s'il ne correspond
-    # pas a ta touche, remplace-le par le code affiche dans la console du
-    # publisher quand tu appuies sur la touche voulue.
-    "FF5AA5": {"action": "servo", "angle": 180, "label": "Servo 180"}, #6
-    "FF42BD": {"action": "buzzer", "label": "Buzzer"}, #7
-}
+# Types d'evenements enregistres dans Firebase.
+TYPES_PERSISTES = {"alert", "cmd", "ai", "systeme"}
 
-# Types d'evenements enregistres dans Firebase (pas le LDR : trop frequent).
-TYPES_PERSISTES = {"ir", "cmd", "etat", "auto"}
-
-# Chaque action doit avoir au moins un code IR : sinon le dashboard serait
-# le seul moyen de la declencher, ce qui n'est pas le but.
-ACTIONS_CONNUES = {"lampe", "relais", "servo", "buzzer"}
-ACTIONS_COUVERTES = {cmd["action"] for cmd in TABLE_IR.values()}
-if ACTIONS_CONNUES - ACTIONS_COUVERTES:
-    print("[Attention] actions sans code IR :", ACTIONS_CONNUES - ACTIONS_COUVERTES)
+AI_ACTIVITES = [
+    "inconnue",
+    "likely_occupied",
+    "likely_empty",
+    "moving",
+    "sleeping",
+]
 
 app = Flask(__name__)
 app.json.ensure_ascii = False
@@ -92,18 +74,32 @@ app.json.sort_keys = False
 verrou = threading.Lock()
 
 etat = {
-    "lampe": False,
-    "relais": False,
-    "servo": 0,
-    "ldr": None,
-    "dernier_code": None,
+    "telemetry": None,
+    "status": None,
+    "alert": None,
+    "ai": {
+        "activity": "inconnue",
+        "anomaly": False,
+        "env_anomaly": False,
+        "temperature_prediction": {},
+        "motion_anomaly": {},
+        "recommendations": [],
+        "usage_stats": {},
+        "collecte": {},
+        "model": {},
+        "source": "aucune",
+        "updated_at": None,
+    },
+    "derniere_commande": None,
 }
 
-evenements = deque(maxlen=100)
-compteurs = {"ir": 0, "ldr": 0, "etat": 0, "cmd": 0, "web": 0}
+# Echantillons de telemetrie pour le graphique (environ 6 minutes a 2 s).
+historique_capteurs = deque(maxlen=180)
+evenements = deque(maxlen=120)
+alertes = deque(maxlen=30)
+compteurs = {"telemetry": 0, "alert": 0, "status": 0, "ai": 0, "cmd": 0, "web": 0}
 derniere_vue = {"publisher": 0.0, "subscriber": 0.0}
-derniere_commande = None
-derniere_auto = 0.0
+dernier_status_texte = ""
 
 stockage = {
     "mode": "memoire",
@@ -154,7 +150,7 @@ def trouver_chemin():
         if os.path.isfile(p):
             with open(p, encoding="utf-8") as f:
                 brut = f.read().strip()
-    return "/".join([x for x in (brut or "projet11/evenements").split("/") if x])
+    return "/".join([x for x in (brut or "smartsense/evenements").split("/") if x])
 
 
 def initialiser_firebase():
@@ -240,6 +236,7 @@ def lire_historique(limite=30):
     """Derniers evenements Firebase ; [] si indisponible."""
     if cloud is None:
         return []
+
     def lecture():
         return cloud.order_by_key().limit_to_last(limite).get()
 
@@ -278,41 +275,56 @@ def lire_historique(limite=30):
 def publier(topic, charge):
     """Publie un dict JSON ; renvoie (ok, erreur)."""
     if not client.is_connected():
-        return False, "serveur MQTT hors ligne"
+        return False, "serveur MQTT hors ligne (Mosquitto lance ?)"
     info = client.publish(topic, json.dumps(charge, ensure_ascii=False))
     if info.rc != mqtt.MQTT_ERR_SUCCESS:
         return False, "publication refusee par le broker"
     return True, None
 
 
-def envoyer_commande(action, angle=None, valeur=None, origine="dashboard"):
-    """Valide puis publie un ordre sur iot/actionneurs/cmd."""
-    global derniere_commande
-
-    if action in ("lampe", "relais"):
+def envoyer_commande(action, angle=None, valeur=None, mode=None, origine="dashboard"):
+    """Valide puis publie un ordre sur smartsense/device01/command."""
+    if action in ("light", "lampe", "led"):
         if valeur is None:
             valeur = True
-        ordre = {"action": action, "valeur": bool(valeur)}
-    elif action == "servo":
+        ordre = {"action": "light", "value": bool(valeur)}
+    elif action in ("brightness", "luminosite", "bright"):
+        try:
+            niveau = round(float(valeur))
+        except (TypeError, ValueError):
+            return False, "luminosite invalide"
+        ordre = {"action": "brightness", "value": max(0, min(100, niveau))}
+    elif action in ("brightness_pot", "light_pot"):
+        ordre = {"action": "brightness_pot"}
+    elif action in ("servo", "door", "porte"):
         try:
             angle = round(float(angle))
         except (TypeError, ValueError):
             return False, "angle invalide"
         ordre = {"action": "servo", "angle": max(0, min(180, angle))}
+    elif action in ("set_threshold", "threshold", "seuil"):
+        try:
+            seuil = round(float(valeur) * 2) / 2
+        except (TypeError, ValueError):
+            return False, "seuil invalide"
+        ordre = {"action": "set_threshold", "value": max(15.0, min(40.0, seuil))}
     elif action == "buzzer":
         ordre = {"action": "buzzer"}
+    elif action == "mode":
+        mode = str(mode or "").lower()
+        if mode not in ("auto", "manual"):
+            return False, "mode invalide (auto ou manual)"
+        ordre = {"action": "mode", "mode": mode}
     else:
         return False, "action inconnue"
 
-    ok, erreur = publier(TOPIC_CMD, ordre)
+    ok, erreur = publier(TOPIC_COMMAND, ordre)
     if not ok:
         return False, erreur
 
-    # L'etat des actionneurs n'est jamais modifie ici : seul le subscriber
-    # fait foi via iot/actionneurs/etat.
     with verrou:
         compteurs["cmd"] += 1
-        derniere_commande = {
+        etat["derniere_commande"] = {
             "heure": heure(),
             "t": time.time(),
             "origine": origine,
@@ -326,33 +338,37 @@ def envoyer_commande(action, angle=None, valeur=None, origine="dashboard"):
     return True, None
 
 
-def traiter_ir(code):
-    """Traduit un code IR du publisher en ordre pour le subscriber."""
-    code = str(code or "").strip().upper()
-    with verrou:
-        etat["dernier_code"] = code
-        compteurs["ir"] += 1
-        derniere_vue["publisher"] = time.time()
-
-    cmd = TABLE_IR.get(code)
-    if cmd:
-        envoyer_commande(
-            cmd["action"],
-            angle=cmd.get("angle"),
-            valeur=cmd.get("valeur"),
-            origine="publisher",
-        )
-        journaliser("ir", f"IR {code} -> {cmd['label']}", {"code": code, "action": cmd["action"]})
-    else:
-        journaliser("ir", f"IR {code} -> aucun ordre connu", {"code": code})
+def publier_ai(activity, anomaly, origine="dashboard"):
+    """Publie un resultat IA simule sur smartsense/device01/ai."""
+    activity = str(activity or "inconnue").strip()[:40] or "inconnue"
+    ordre = {"activity": activity, "anomaly": bool(anomaly)}
+    ok, erreur = publier(TOPIC_AI, ordre)
+    if not ok:
+        return False, erreur
+    journaliser(
+        "ai",
+        f"{origine} -> publisher : activite={activity}, anomalie={'oui' if ordre['anomaly'] else 'non'}",
+        ordre,
+    )
+    return True, None
 
 
 def on_connect(client, userdata, flags, raison, properties=None):
     if raison.is_failure:
         journaliser("systeme", f"Connexion MQTT refusee : {raison}")
         return
-    client.subscribe([(TOPIC_IR, 0), (TOPIC_LDR, 0), (TOPIC_ETAT, 0)])
-    journaliser("systeme", f"Connecte a {MQTT_HOST}:{MQTT_PORT}, topics souscrits")
+    client.subscribe(
+        [
+            (TOPIC_TELEMETRY, 0),
+            (TOPIC_ALERT, 0),
+            (TOPIC_STATUS, 0),
+            (TOPIC_AI, 0),
+        ]
+    )
+    journaliser(
+        "systeme",
+        f"Connecte a Mosquitto {MQTT_HOST}:{MQTT_PORT}, topics smartsense/{DEVICE_ID}/*",
+    )
     print(f"[MQTT] connecte a {MQTT_HOST}:{MQTT_PORT}")
 
 
@@ -361,57 +377,188 @@ def on_disconnect(client, userdata, flags, raison, properties=None):
     print("[MQTT] deconnecte, reconnexion automatique")
 
 
+def nombre(valeur, defaut=None):
+    try:
+        return float(valeur)
+    except (TypeError, ValueError):
+        return defaut
+
+
+def fusionner_ai(existant, data):
+    """Met a jour l'etat IA detaille sans effacer les champs absents.
+
+    Le topic ai peut venir du service IA complet (prediction, mouvement,
+    recommandations) ou d'un petit message simule depuis le dashboard.
+    """
+    ia = dict(existant or {})
+    if "activity" in data:
+        ia["activity"] = str(data.get("activity") or "inconnue")
+    if "anomaly" in data:
+        ia["anomaly"] = bool(data.get("anomaly", False))
+    if "env_anomaly" in data:
+        ia["env_anomaly"] = bool(data.get("env_anomaly", False))
+    for cle in ("temperature_prediction", "motion_anomaly", "usage_stats", "collecte", "model"):
+        if cle in data and isinstance(data.get(cle), dict):
+            ia[cle] = data[cle]
+    if "recommendations" in data and isinstance(data.get("recommendations"), list):
+        ia["recommendations"] = data["recommendations"]
+    if "source" in data:
+        ia["source"] = str(data.get("source") or "ai")
+    if "updated_at" in data:
+        ia["updated_at"] = data.get("updated_at")
+    ia.setdefault("activity", "inconnue")
+    ia.setdefault("anomaly", False)
+    ia.setdefault("env_anomaly", False)
+    ia.setdefault("temperature_prediction", {})
+    ia.setdefault("motion_anomaly", {})
+    ia.setdefault("recommendations", [])
+    ia.setdefault("usage_stats", {})
+    ia.setdefault("collecte", {})
+    ia.setdefault("model", {})
+    ia.setdefault("source", "ai")
+    ia.setdefault("updated_at", None)
+    return ia
+
+
 def on_message(client, userdata, msg):
     try:
         data = json.loads(msg.payload.decode("utf-8", "replace"))
     except json.JSONDecodeError:
         journaliser("systeme", f"Message JSON invalide sur {msg.topic}")
         return
-
-    if msg.topic == TOPIC_IR:
-        traiter_ir(data.get("code"))
+    if not isinstance(data, dict):
         return
 
-    if msg.topic == TOPIC_LDR:
-        try:
-            ldr = int(data.get("ldr"))
-        except (TypeError, ValueError):
-            return
+    maintenant = time.time()
+
+    if msg.topic == TOPIC_TELEMETRY:
+        code_alerte = data.get("alert")
         with verrou:
-            etat["ldr"] = ldr
-            compteurs["ldr"] += 1
-            derniere_vue["publisher"] = time.time()
-        journaliser("ldr", f"Luminosite LDR : {ldr}", {"ldr": ldr})
-        global derniere_auto
-        if ldr > SEUIL_SOMBRE and not etat["lampe"] and time.time() - derniere_auto > 30:
-            derniere_auto = time.time()
-            envoyer_commande("lampe", valeur=True, origine="auto")
-            journaliser(
-                "auto",
-                f"Seuil sombre ({SEUIL_SOMBRE}) franchi : lampe allumee",
-                {"ldr": ldr},
+            etat["telemetry"] = data
+            compteurs["telemetry"] += 1
+            derniere_vue["publisher"] = maintenant
+            # La telemetrie fait foi pour l'alerte active, meme si le serveur
+            # a demarre apres le message d'alerte.
+            existant = etat["alert"] or {}
+            if code_alerte in (None, ""):
+                if existant.get("alert") not in (None, "cleared"):
+                    etat["alert"] = {
+                        "device": DEVICE_ID,
+                        "alert": "cleared",
+                        "message": "Retour a la normale",
+                    }
+            elif code_alerte == "cleared":
+                if existant.get("alert") != "cleared":
+                    etat["alert"] = {
+                        "device": DEVICE_ID,
+                        "alert": "cleared",
+                        "message": "Retour a la normale",
+                    }
+            elif existant.get("alert") != code_alerte:
+                etat["alert"] = {
+                    "device": DEVICE_ID,
+                    "alert": code_alerte,
+                    "message": "Temperature au-dessus du seuil"
+                    if code_alerte == "high_temperature"
+                    else "Anomalie detectee par l'IA",
+                    "temperature": data.get("temperature"),
+                    "threshold": data.get("threshold"),
+                    "source": "ai" if code_alerte == "ai_anomaly" else "device",
+                }
+            if "ai_activity" in data or "ai_anomaly" in data:
+                ia = dict(etat["ai"])
+                if "ai_activity" in data:
+                    ia["activity"] = str(data.get("ai_activity") or "inconnue")
+                if "ai_anomaly" in data:
+                    ia["anomaly"] = bool(data.get("ai_anomaly", False))
+                etat["ai"] = ia
+            historique_capteurs.append(
+                {
+                    "t": maintenant,
+                    "heure": heure(),
+                    "temperature": nombre(data.get("temperature"), 0.0),
+                    "humidity": nombre(data.get("humidity"), 0.0),
+                    "pressure": nombre(data.get("pressure"), 0.0),
+                    "threshold": nombre(data.get("threshold"), 0.0),
+                    "brightness": nombre(data.get("brightness"), 0.0),
+                    "motion": bool(data.get("motion", False)),
+                    "activity": str(data.get("ai_activity") or "inconnue"),
+                    "anomaly": bool(data.get("ai_anomaly", False)),
+                }
             )
         return
 
-    if msg.topic == TOPIC_ETAT:
+    if msg.topic == TOPIC_ALERT:
+        type_alerte = str(data.get("alert") or "")
+        message = str(data.get("message") or type_alerte or "Alerte")
         with verrou:
-            if "lampe" in data:
-                etat["lampe"] = bool(data["lampe"])
-            if "relais" in data:
-                etat["relais"] = bool(data["relais"])
-            if "servo" in data:
-                try:
-                    etat["servo"] = int(data["servo"])
-                except (TypeError, ValueError):
-                    pass
-            compteurs["etat"] += 1
-            derniere_vue["subscriber"] = time.time()
-        journaliser("etat", f"Subscriber : {json.dumps(data, ensure_ascii=False)}", data)
+            etat["alert"] = data
+            compteurs["alert"] += 1
+            derniere_vue["publisher"] = maintenant
+            if type_alerte and type_alerte != "cleared":
+                alertes.appendleft(
+                    {
+                        "heure": heure(),
+                        "t": maintenant,
+                        "type": type_alerte,
+                        "message": message,
+                        "temperature": nombre(data.get("temperature")),
+                        "threshold": nombre(data.get("threshold")),
+                        "source": data.get("source", "device"),
+                    }
+                )
+        journaliser("alert", f"Alerte {type_alerte or '?'} : {message}", data)
+        return
+
+    if msg.topic == TOPIC_STATUS:
+        global dernier_status_texte
+        texte = json.dumps(data, sort_keys=True, ensure_ascii=False)
+        change = texte != dernier_status_texte
+        with verrou:
+            etat["status"] = data
+            compteurs["status"] += 1
+            derniere_vue["subscriber"] = maintenant
+            dernier_status_texte = texte
+        if change:
+            journaliser(
+                "systeme",
+                "Subscriber : mode={} lampe={} ({}%) servo={} buzzer={} alerte={}".format(
+                    data.get("mode", "?"),
+                    "ON" if data.get("light") else "OFF",
+                    data.get("brightness", "?"),
+                    data.get("servo", "?"),
+                    "ON" if data.get("buzzer") else "OFF",
+                    data.get("alert") or "aucune",
+                ),
+                data,
+            )
+        return
+
+    if msg.topic == TOPIC_AI:
+        with verrou:
+            etat["ai"] = fusionner_ai(etat["ai"], data)
+            compteurs["ai"] += 1
+            ia = dict(etat["ai"])
+        pred = ia.get("temperature_prediction") or {}
+        mouv = ia.get("motion_anomaly") or {}
+        journaliser(
+            "ai",
+            "IA : activite={} anomalie={} | depassement={} ({:.0f}%) | "
+            "mouvement_anormal={} | {} recommandation(s)".format(
+                ia.get("activity", "inconnue"),
+                "oui" if ia.get("anomaly") else "non",
+                "oui" if pred.get("exceeds_threshold") else "non",
+                100.0 * nombre(pred.get("probability"), 0.0),
+                "oui" if mouv.get("detected") else "non",
+                len(ia.get("recommendations") or []),
+            ),
+            data,
+        )
 
 
 client = mqtt.Client(
     mqtt.CallbackAPIVersion.VERSION2,
-    client_id=f"serveur-iot-{random.getrandbits(24):06x}",
+    client_id=f"smartsense-serveur-{random.getrandbits(24):06x}",
 )
 client.on_connect = on_connect
 client.on_disconnect = on_disconnect
@@ -433,62 +580,91 @@ def api_etat():
     with verrou:
         vue = dict(derniere_vue)
         stats = dict(compteurs)
-        actuelle = dict(etat)
-        evenements_copies = list(evenements)
-        commande = derniere_commande
+        telemetrie = etat["telemetry"]
+        statut = etat["status"]
+        alerte = etat["alert"]
+        ia = dict(etat["ai"])
+        commande = etat["derniere_commande"]
         store = dict(stockage)
+        echantillons = list(historique_capteurs)
+        evts = list(evenements)
+        liste_alertes = list(alertes)
 
     return jsonify(
         {
+            "device": DEVICE_ID,
             "mqtt": {
                 "connecte": client.is_connected(),
                 "broker": f"{MQTT_HOST}:{MQTT_PORT}",
                 "topics": {
-                    "ir": TOPIC_IR,
-                    "ldr": TOPIC_LDR,
-                    "etat": TOPIC_ETAT,
-                    "cmd": TOPIC_CMD,
+                    "telemetry": TOPIC_TELEMETRY,
+                    "alert": TOPIC_ALERT,
+                    "status": TOPIC_STATUS,
+                    "command": TOPIC_COMMAND,
+                    "ai": TOPIC_AI,
                 },
             },
             "stockage": store,
-            "etat": actuelle,
-            "seuil": SEUIL_SOMBRE,
+            "sensors": telemetrie,
+            "status": statut,
+            "alert": alerte,
+            "ai": ia,
+            "ai_activites": AI_ACTIVITES,
             "derniere_commande": commande,
             "appareils": {
                 "publisher": {
                     "derniere_vue": vue["publisher"] or None,
-                    "il_y_a": round(maintenant - vue["publisher"]) if vue["publisher"] else None,
-                    "actif": bool(vue["publisher"]) and maintenant - vue["publisher"] < 15,
+                    "il_y_a": round(maintenant - vue["publisher"])
+                    if vue["publisher"]
+                    else None,
+                    "actif": bool(vue["publisher"]) and maintenant - vue["publisher"] < 8,
                 },
                 "subscriber": {
                     "derniere_vue": vue["subscriber"] or None,
-                    "il_y_a": round(maintenant - vue["subscriber"]) if vue["subscriber"] else None,
-                    "actif": bool(vue["subscriber"]) and maintenant - vue["subscriber"] < 300,
+                    "il_y_a": round(maintenant - vue["subscriber"])
+                    if vue["subscriber"]
+                    else None,
+                    "actif": bool(vue["subscriber"])
+                    and maintenant - vue["subscriber"] < 30,
                 },
             },
             "compteurs": stats,
-            "ir": TABLE_IR,
-            "evenements": list(reversed(evenements_copies)),
+            "graphique": echantillons,
+            "alertes": liste_alertes,
+            "evenements": list(reversed(evts)),
         }
     )
 
 
 @app.get("/api/historique")
 def api_historique():
-    return jsonify({"stockage": dict(stockage), "evenements": lire_historique(30)})
+    with verrou:
+        memoire = list(reversed(evenements))
+        store = dict(stockage)
+    return jsonify(
+        {"stockage": store, "evenements": memoire, "firebase": lire_historique(30)}
+    )
 
 
 @app.post("/api/commande")
 def api_commande():
     corps = request.get_json(silent=True) or {}
-    action = corps.get("action")
+    action = str(corps.get("action") or "").strip().lower()
     if not action:
         return jsonify({"ok": False, "erreur": "action manquante"}), 400
 
+    valeur = corps.get("valeur")
+    if valeur is None:
+        valeur = corps.get("value")
+    angle = corps.get("angle")
+    if angle is None:
+        angle = valeur
+
     ok, erreur = envoyer_commande(
         action,
-        angle=corps.get("angle"),
-        valeur=corps.get("valeur"),
+        angle=angle,
+        valeur=valeur,
+        mode=corps.get("mode"),
         origine="dashboard",
     )
     with verrou:
@@ -498,14 +674,14 @@ def api_commande():
     return jsonify({"ok": True})
 
 
-@app.post("/api/ir")
-def api_ir():
-    """Simule la telecommande du publisher : publie sur iot/ir/code."""
+@app.post("/api/ai")
+def api_ai():
     corps = request.get_json(silent=True) or {}
-    code = str(corps.get("code") or "").strip().upper()
-    if not code:
-        return jsonify({"ok": False, "erreur": "code manquant"}), 400
-    ok, erreur = publier(TOPIC_IR, {"code": code})
+    ok, erreur = publier_ai(
+        corps.get("activity", "inconnue"),
+        corps.get("anomaly", False),
+        origine="dashboard",
+    )
     if not ok:
         return jsonify({"ok": False, "erreur": erreur}), 400
     return jsonify({"ok": True})
