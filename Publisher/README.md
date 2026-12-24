@@ -13,8 +13,9 @@ Full project documentation: [`../README.md`](../README.md). Scenarios:
 | Component | Pin | Notes |
 | --- | --- | --- |
 | BME280 | I2C SDA 21, SCL 22 | Wokwi custom chip at `0x77`; tries `0x76` as fallback for real modules |
-| PIR motion sensor | D32 | HIGH = motion |
-| Potentiometer | D34 | Lamp brightness 0–100 % (analog 0–4095 mapped to 0–100) |
+| PIR motion sensor | D32 | HIGH = motion (also auto-lamp) |
+| Potentiometer | D34 | Temperature threshold 15–40 C (analog 0–4095 mapped to 15–40) |
+| IR receiver | D33 | Telecommande (codes ON/OFF, servo, buzzer) |
 
 Wokwi circuit: `diagram.json`. Custom BME280 chip files: `bme280.chip.c`,
 `bme280.chip.json`, `bme280.chip.wasm`, `wokwi-api.h`. If WASM is missing, run from

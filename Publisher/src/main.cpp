@@ -21,6 +21,7 @@
 #include <ArduinoJson.h>
 #include <Adafruit_Sensor.h>
 #include <Adafruit_BME280.h>
+#include <IRremote.hpp>
 
 // ------------------------------------------------------------------ Reseau
 const char* WIFI_SSID = "Wokwi-GUEST";
@@ -42,7 +43,8 @@ const char* TOPIC_AI        = "smartsense/device01/ai";
 const int PIN_I2C_SDA = 21;
 const int PIN_I2C_SCL = 22;
 const int PIN_PIR     = 32;
-const int PIN_POT     = 34;
+const int PIN_POT     = 34;   // regle le seuil de temperature (15-40 C)
+const int PIN_IR      = 33;   // recepteur IR (commandes telecommande)
 
 const float SEUIL_TEMP_MIN = 15.0f;
 const float SEUIL_TEMP_MAX = 40.0f;
@@ -61,9 +63,8 @@ float humidite = NAN;
 float pression = NAN;
 
 int potBrut = 0;
-int luminositePot = 0;      // 0-100 %, reglee par le potentiometre
-int derniereLuminositeEnvoyee = -1;
 float seuil = SEUIL_TEMP_DEFAUT;
+float dernierSeuilEnvoye = -1.0f;
 
 bool mouvement = false;
 bool dernierMouvementEtat = false;
@@ -119,13 +120,68 @@ void lireCapteurs() {
 
 void lirePotentiometre() {
   potBrut = analogRead(PIN_POT);
-  // Scenario 1 : le potentiometre regle la luminosite de la lampe (0-100 %).
-  luminositePot = (int)round(potBrut * 100.0f / 4095.0f);
-  luminositePot = constrain(luminositePot, 0, 100);
+  // Le potentiometre regle le seuil de temperature (15-40 C).
+  float valeur = SEUIL_TEMP_MIN + (potBrut / 4095.0f) * (SEUIL_TEMP_MAX - SEUIL_TEMP_MIN);
+  valeur = constrain(valeur, SEUIL_TEMP_MIN, SEUIL_TEMP_MAX);
+  seuil = round(valeur * 2.0f) / 2.0f;   // pas de 0,5 C
+}
+
+void publierCommandeLampe(bool on);
+void publierCommandeServo(int angle);
+void publierCommandeBuzzer();
+
+void gererIr() {
+  if (!IrReceiver.decode()) return;
+  uint8_t code = IrReceiver.decodedIRData.command;
+  IrReceiver.resume();
+
+  // Codes de la telecommande (NEC) : memes que cerveau.js.
+  if (code == 0x30 || code == 0x7A) {
+    // ON / relais ON -> lampe ON
+    publierCommandeLampe(true);
+  } else if (code == 0x18 || code == 0x10) {
+    // OFF / relais OFF -> lampe OFF
+    publierCommandeLampe(false);
+  } else if (code == 0x38) {
+    publierCommandeServo(90);
+  } else if (code == 0x5A) {
+    publierCommandeServo(0);
+  } else if (code == 0x42) {
+    publierCommandeBuzzer();
+  }
+  Serial.print("IR code: 0x");
+  Serial.println(code, HEX);
+}
+
+void publierCommandeLampe(bool on) {
+  if (!mqtt.connected()) return;
+  JsonDocument doc;
+  doc["action"] = "light";
+  doc["value"] = on;
+  char buf[120];
+  serializeJson(doc, buf);
+  mqtt.publish(TOPIC_COMMAND, buf);
+}
+
+void publierCommandeServo(int angle) {
+  if (!mqtt.connected()) return;
+  JsonDocument doc;
+  doc["action"] = "servo";
+  doc["angle"] = angle;
+  char buf[120];
+  serializeJson(doc, buf);
+  mqtt.publish(TOPIC_COMMAND, buf);
+}
+
+void publierCommandeBuzzer() {
+  if (!mqtt.connected()) return;
+  mqtt.publish(TOPIC_COMMAND, "{\"action\":\"buzzer\"}");
 }
 
 void majAlertes() {
-  alerteTemp = temperature > seuil;
+  // Meme arrondi que la telemetrie (0,1 C) pour eviter une alerte a 30,0 C > 30,0 C.
+  float tempArrondie = round(temperature * 10.0f) / 10.0f;
+  alerteTemp = tempArrondie > seuil;
 
   String nouvelle = "";
   if (alerteTemp) nouvelle = "high_temperature";
@@ -229,7 +285,7 @@ void publierTelemetry() {
   doc["motion"] = mouvement;
   doc["motion_count"] = compteurMouvements;
   doc["pot"] = potBrut;
-  doc["brightness"] = luminositePot;          // scenario 1 : luminosite 0-100 %
+  doc["brightness"] = 100;                    // lampe PWM par defaut
   doc["threshold"] = seuil;
   doc["alert"] = alerteActive.length() ? alerteActive.c_str() : nullptr;
   doc["ai_activity"] = aiActivite;
@@ -248,6 +304,7 @@ void setup() {
 
   pinMode(PIN_PIR, INPUT);
   pinMode(PIN_POT, INPUT);
+  pinMode(PIN_IR, INPUT);
 
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
 
@@ -274,6 +331,7 @@ void setup() {
   mqtt.setBufferSize(4096);
   mqtt.setKeepAlive(30);
 
+  IrReceiver.begin(PIN_IR);
   lirePotentiometre();
   lireCapteurs();
   majAlertes();
@@ -294,22 +352,25 @@ void loop() {
     demandeTelemetryImmediate = false;
     publierTelemetry();
     dernierTelemetry = maintenant;
-    derniereLuminositeEnvoyee = luminositePot;
+    dernierSeuilEnvoye = seuil;
   }
 
-  // Capteurs + potentiometre : toutes les secondes
+  // Capteurs + potentiometre + LDR : toutes les secondes
   if (maintenant - dernierCapteur >= 1000) {
     dernierCapteur = maintenant;
     lireCapteurs();
     lirePotentiometre();
     majAlertes();
-    // Mise a jour immediate de la luminosite (scenario 1) si le potentiometre bouge.
-    if (mqtt.connected() && luminositePot != derniereLuminositeEnvoyee) {
+    // Publication immediate si le seuil a change.
+    if (mqtt.connected() && seuil != dernierSeuilEnvoye) {
       publierTelemetry();
       dernierTelemetry = maintenant;
-      derniereLuminositeEnvoyee = luminositePot;
+      dernierSeuilEnvoye = seuil;
     }
   }
+
+  // IR : traitement des codes telecommande.
+  gererIr();
 
   // PIR : detection de mouvement (scenarios 2 et 3)
   bool pir = digitalRead(PIN_PIR) == HIGH;
@@ -326,7 +387,7 @@ void loop() {
     if (mqtt.connected()) {
       publierTelemetry();
       dernierTelemetry = maintenant;
-      derniereLuminositeEnvoyee = luminositePot;
+      dernierSeuilEnvoye = seuil;
     }
   }
 
@@ -334,7 +395,7 @@ void loop() {
   if (maintenant - dernierTelemetry >= 2000) {
     dernierTelemetry = maintenant;
     publierTelemetry();
-    derniereLuminositeEnvoyee = luminositePot;
+    dernierSeuilEnvoye = seuil;
   }
 
   delay(10);

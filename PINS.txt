@@ -11,7 +11,8 @@ ESP32 pin   ->  Component
 D21 (GPIO21) -> BME280 SDA
 D22 (GPIO22) -> BME280 SCL
 D32 (GPIO32) -> PIR sensor OUT
-D34 (GPIO34) -> Potentiometer SIG (ADC input only)
+D34 (GPIO34) -> Potentiometer SIG (ADC input only)  [regle le seuil de temperature]
+D33 (GPIO33) -> IR receiver DAT
 3V3           -> BME280 VCC, Potentiometer VCC
 VIN (5V)      -> PIR sensor VCC
 GND           -> BME280 GND, PIR GND, Potentiometer GND

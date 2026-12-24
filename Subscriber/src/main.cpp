@@ -75,7 +75,8 @@ float pression = 0;
 float seuil = 30.0f;
 bool mouvement = false;
 int luminositePot = 0;             // 0-100 % (potentiometre du Publisher)
-int dernierPotVu = -1;
+bool potInitialise = false;        // 1re valeur = calibration, pas un reglage
+bool fanAuto = false;              // ventilateur (servo) actif par temperature
 bool aiAnomalie = false;
 String aiActivite = "inconnue";
 String alerteActive = "";
@@ -297,10 +298,14 @@ void appliquerAutomatismes(unsigned long maintenant) {
     mouvementPrecedent = mouvement;
     if (mouvement) {
       if (modeAuto) {
+        // Scenario 2 : le PIR allume la lampe (meme si elle etait deja allumee)
+        // et elle s'eteint 5 s apres la fin du mouvement.
         if (!lampeAllumee) setLampe(true);
         lampeAuto = true;
-        if (servoAngle < 90) setServo(90);
-        porteAutoOuverte = true;
+        if (servoAngle < 90) {
+          setServo(90);
+          porteAutoOuverte = true;
+        }
         montrerPage(0, 4000);
       }
       statusSale = true;
@@ -310,16 +315,44 @@ void appliquerAutomatismes(unsigned long maintenant) {
     }
   }
 
+  bool telemetriePerdue =
+      !telemetrieRecue || maintenant - derniereTelemetryMs > TELEMETRIE_PERDUE_MS;
+  if (telemetriePerdue) {
+    // Publisher muet : on efface l'alerte pour arreter le buzzer et la LED rouge.
+    if (alerteActive.length() > 0 || aiAnomalie) {
+      alerteActive = "";
+      aiAnomalie = false;
+      statusSale = true;
+    }
+  }
+
+  // Ventilateur (servo) si temperature > seuil.
+  if (alerteActive == "high_temperature") {
+    if (!fanAuto) {
+      setServo(90);
+      fanAuto = true;
+      statusSale = true;
+    }
+  } else if (fanAuto) {
+    fanAuto = false;
+    if (!porteAutoOuverte) {
+      setServo(0);
+      statusSale = true;
+    }
+  }
+
   if (!modeAuto) return;
 
   // Securite : plus de telemetrie depuis 15 s -> etat sur.
-  if (!telemetrieRecue || maintenant - derniereTelemetryMs > TELEMETRIE_PERDUE_MS) {
+  if (telemetriePerdue) {
     setServo(0);
     setLampe(false);
     lampeAuto = false;
     porteAutoOuverte = false;
+    fanAuto = false;
     return;
   }
+
 
   // Lampe et porte : retour a l'etat repos apres le delai sans mouvement.
   if (!mouvement) {
@@ -356,21 +389,32 @@ void onMessage(char* topic, byte* payload, unsigned int length) {
     if (m != mouvement) { mouvement = m; change = true; }
 
     int potB = doc["brightness"] | -1;
+    bool potBouge = false;
     if (potB >= 0) {
       potB = constrain(potB, 0, 100);
-      // Si l'operateur tourne le potentiometre, il reprend la main sur la luminosite.
-      if (dernierPotVu >= 0 && abs(potB - dernierPotVu) >= 3 && luminositeForcee >= 0) {
+      if (!potInitialise) {
+        // Premiere valeur recue : on synchronise le pot sans allumer la lampe.
+        potInitialise = true;
+        luminositePot = potB;
+        change = true;
+      } else if (potB != luminositePot) {
+        // Le potentiometre a bouge : il reprend la main sur la luminosite.
+        luminositePot = potB;
         luminositeForcee = -1;
+        potBouge = true;
         change = true;
       }
-      dernierPotVu = potB;
-      if (potB != luminositePot) { luminositePot = potB; change = true; }
     }
     int nouvelleLuminosite = (luminositeForcee >= 0) ? luminositeForcee : luminositePot;
     if (nouvelleLuminosite != luminosite) {
       luminosite = nouvelleLuminosite;
       appliquerLampe();
       change = true;
+    }
+    if (potBouge && modeAuto) {
+      // Scenario 1 : tourner le potentiometre allume/eteint la lampe (0 % = OFF).
+      lampeAuto = false;
+      setLampe(luminosite > 0);
     }
 
     aiAnomalie = doc["ai_anomaly"] | false;
@@ -404,6 +448,13 @@ void onMessage(char* topic, byte* payload, unsigned int length) {
   } else if (!strcmp(action, "light") || !strcmp(action, "lampe") || !strcmp(action, "led")) {
     bool on = lireBooleen(doc);
     lampeAuto = false;
+    if (on && luminosite <= 0) {
+      // Allumer sans luminosite connue : on reprend le pot, sinon 100 %.
+      // On force la valeur pour qu'elle ne soit pas ecrasee par la telemetrie.
+      int cible = luminositePot > 0 ? luminositePot : 100;
+      luminositeForcee = cible;
+      setLuminosite(cible);
+    }
     setLampe(on);
     montrerPage(0, 4000);
     statusSale = true;
@@ -412,13 +463,17 @@ void onMessage(char* topic, byte* payload, unsigned int length) {
     if (v >= 0) {
       int b = constrain((int)round(v), 0, 100);
       luminositeForcee = b;
+      lampeAuto = false;
       setLuminosite(b);
+      setLampe(b > 0);
       montrerPage(0, 4000);
       statusSale = true;
     }
   } else if (!strcmp(action, "brightness_pot") || !strcmp(action, "light_pot")) {
     luminositeForcee = -1;
+    lampeAuto = false;
     setLuminosite(luminositePot);
+    if (modeAuto) setLampe(luminositePot > 0);
     montrerPage(0, 4000);
     statusSale = true;
   } else if (!strcmp(action, "buzzer")) {

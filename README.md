@@ -60,7 +60,7 @@ MQTT clients:
 
 See `PINS.txt` for full wiring.
 
-Publisher: BME280 SDA D21 / SCL D22; PIR D32; potentiometer D34 (ADC, input only).
+Publisher: BME280 SDA D21 / SCL D22; PIR D32; potentiometer D34 (threshold, ADC input only); IR receiver D33; (no LDR).
 Subscriber: servo D14; buzzer D13; green LED (PWM) D25; red LED D26; LCD SDA D21 / SCL D22.
 
 ## Repository layout

@@ -363,6 +363,7 @@ def on_connect(client, userdata, flags, raison, properties=None):
             (TOPIC_ALERT, 0),
             (TOPIC_STATUS, 0),
             (TOPIC_AI, 0),
+            (TOPIC_COMMAND, 0),
         ]
     )
     journaliser(
@@ -554,6 +555,23 @@ def on_message(client, userdata, msg):
             ),
             data,
         )
+        return
+
+    if msg.topic == TOPIC_COMMAND:
+        with verrou:
+            compteurs["cmd"] += 1
+            etat["derniere_commande"] = {
+                "heure": heure(),
+                "t": maintenant,
+                "origine": data.get("origine", "mqtt"),
+                "charge": data,
+            }
+        journaliser(
+            "cmd",
+            f"commande MQTT : {json.dumps(data, ensure_ascii=False)}",
+            data,
+        )
+        return
 
 
 client = mqtt.Client(
