@@ -1,0 +1,47 @@
+SmartSense AI - GPIO pinout for real hardware
+==========================================
+
+Use these pins when wiring the real ESP32 boards (ESP32 DevKit V1).
+Both boards share the same I2C pins (GPIO 21/22).
+
+------------------------------------------------------------
+PUBLISHER (sensor node)
+------------------------------------------------------------
+ESP32 pin   ->  Component
+D21 (GPIO21) -> BME280 SDA
+D22 (GPIO22) -> BME280 SCL
+D32 (GPIO32) -> PIR sensor OUT
+D34 (GPIO34) -> Potentiometer SIG (ADC input only)
+3V3           -> BME280 VCC, Potentiometer VCC
+VIN (5V)      -> PIR sensor VCC
+GND           -> BME280 GND, PIR GND, Potentiometer GND
+
+Notes:
+- BME280 address: 0x76 for real modules (code tries 0x77 first, then 0x76).
+- GPIO34 is input-only; do not use it as output.
+
+------------------------------------------------------------
+SUBSCRIBER (actuator + display node)
+------------------------------------------------------------
+ESP32 pin   ->  Component
+D14 (GPIO14) -> Servo PWM signal
+D13 (GPIO13) -> Buzzer (+) (other leg to GND)
+D25 (GPIO25) -> Green LED anode (lamp) via resistor to GND
+D26 (GPIO26) -> Red LED anode (alert) via resistor to GND
+D21 (GPIO21) -> LCD1602 SDA (I2C)
+D22 (GPIO22) -> LCD1602 SCL (I2C)
+3V3           -> LCD1602 VCC
+VIN (5V)      -> Servo VCC
+GND           -> LCD1602 GND, Servo GND, Buzzer GND,
+                LED cathodes (via resistor)
+
+Notes:
+- LCD1602 I2C address: 0x27.
+- Servo pulse range configured in code: 500-2400 us.
+- Green LED uses PWM (0-255 duty) on GPIO25.
+
+------------------------------------------------------------
+POWER
+------------------------------------------------------------
+- Both boards: USB 5V or external 5V on VIN.
+- Keep grounds common if powering from the same supply.
