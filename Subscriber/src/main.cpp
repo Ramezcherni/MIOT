@@ -30,11 +30,12 @@
 #include <LiquidCrystal_I2C.h>
 
 // ------------------------------------------------------------------ Reseau
-const char* WIFI_SSID = "Wokwi-GUEST";
-const char* WIFI_PASS = "";
-// "host.wokwi.internal" = le PC qui fait tourner la passerelle Wokwi.
-// Sur une vraie carte, mettre l'IP du PC (ex. "192.168.1.20").
-const char* MQTT_HOST = "host.wokwi.internal";
+// Maquette reelle : le PC et les deux ESP32 doivent etre sur le meme Wi-Fi.
+// A remplir quand les cartes seront branchees.
+const char* WIFI_SSID = "NOM_DU_WIFI";
+const char* WIFI_PASS = "MOT_DE_PASSE_WIFI";
+// IP du PC sur ce Wi-Fi. Mosquitto doit ecouter sur le port 1883.
+const char* MQTT_HOST = "IP_DU_PC";
 const uint16_t MQTT_PORT = 1883;
 const char* DEVICE_ID = "device01";
 const char* CLIENT_ID = "smartsense-subscriber";

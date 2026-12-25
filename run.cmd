@@ -39,16 +39,13 @@ if not errorlevel 1 (
     goto :serveur
 )
 
-if not exist "tools\mosquitto\mosquitto.exe" (
-    echo [ERREUR] tools\mosquitto\mosquitto.exe introuvable.
-    echo Installe Mosquitto avec : winget install EclipseFoundation.Mosquitto
-    echo ou extrais l'installateur dans tools\mosquitto\ ^(voir README, section 5^).
-    pause
-    exit /b 1
+if exist "tools\mosquitto\mosquitto.exe" (
+    echo [1/4] Demarrage de Mosquitto sur le port 1883...
+    start "SmartSense - Mosquitto" cmd /k tools\mosquitto\mosquitto.exe -c mosquitto\mosquitto.conf
+) else (
+    echo [1/4] Mosquitto absent : demarrage du broker local Python sur le port 1883...
+    start "SmartSense - Mosquitto" cmd /k python mosquitto\broker_local.py
 )
-
-echo [1/4] Demarrage de Mosquitto sur le port 1883...
-start "SmartSense - Mosquitto" cmd /k tools\mosquitto\mosquitto.exe -c mosquitto\mosquitto.conf
 ping -n 3 127.0.0.1 >nul
 
 netstat -ano | findstr ":1883" | findstr "LISTENING" >nul

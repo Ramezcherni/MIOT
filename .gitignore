@@ -29,3 +29,5 @@ mosquitto/data/*
 .vscode/
 .idea/
 *.log
+node_modules/
+data/

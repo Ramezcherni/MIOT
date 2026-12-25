@@ -199,7 +199,14 @@ async function main() {
     const brokerTcp = net.createServer(broker.handle);
 
     await new Promise((resolve, reject) => {
-      brokerTcp.once("error", reject);
+      brokerTcp.once("error", (err) => {
+        if (err.code === "EADDRINUSE") {
+          console.log("Broker MQTT deja actif sur le port " + MQTT_PORT);
+          resolve();
+          return;
+        }
+        reject(err);
+      });
       brokerTcp.listen(MQTT_PORT, resolve);
     });
     console.log("Broker MQTT local pret sur mqtt://127.0.0.1:" + MQTT_PORT);
