@@ -1,6 +1,5 @@
 // Scenario emetteur.
-// Potentiometre 34 : luminosite 0-100 %.
-// PIR 32 : mouvement.
+// Potentiometre 34 : position 0-100 %, envoyee au recepteur pour l'angle du servo.
 // BME280 21/22 : temperature.
 // Recepteur IR 27 : telecommande.
 // Envoie ces valeurs a la carte recepteur.
@@ -11,7 +10,6 @@
 #include <esp_now.h>
 #include <Adafruit_BME280.h>
 
-const int PIN_PIR = 32;
 const int PIN_POT = 34;
 const int PIN_IR = 27;
 
@@ -19,7 +17,6 @@ uint8_t adresseRecepteur[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 
 struct Message {
   int luminosite;
-  int mouvement;
   float temperature;
   int bmeOk;
   int consigne;
@@ -31,7 +28,6 @@ bool bmeOk = false;
 unsigned long dernierEnvoi = 0;
 unsigned long dernierIrMs = 0;
 int derniereLuminosite = -1;
-int dernierMouvement = -1;
 uint32_t toucheAEnvoyer = 0;
 
 bool lireNec(uint32_t& code) {
@@ -75,7 +71,6 @@ void setup() {
   Serial.begin(115200);
   delay(300);
 
-  pinMode(PIN_PIR, INPUT_PULLDOWN);
   pinMode(PIN_POT, INPUT);
   pinMode(PIN_IR, INPUT);
 
@@ -114,22 +109,19 @@ void loop() {
   pot /= 8;
   int luminosite = constrain((int)round(pot * 100.0 / 4095.0), 0, 100);
   int consigne = constrain(16 + (int)round(pot * 14.0 / 4095.0), 16, 30);
-  int mouvement = digitalRead(PIN_PIR) == HIGH ? 1 : 0;
   float temperature = bmeOk ? bme.readTemperature() : NAN;
 
   Message message;
   message.luminosite = luminosite;
-  message.mouvement = mouvement;
   message.temperature = temperature;
   message.bmeOk = bmeOk ? 1 : 0;
   message.consigne = consigne;
   message.touche = toucheAEnvoyer;
 
-  bool change = luminosite != derniereLuminosite || mouvement != dernierMouvement || toucheAEnvoyer != 0;
+  bool change = luminosite != derniereLuminosite || toucheAEnvoyer != 0;
   if (change || millis() - dernierEnvoi >= 80) {
     dernierEnvoi = millis();
     derniereLuminosite = luminosite;
-    dernierMouvement = mouvement;
     envoyer(message);
     toucheAEnvoyer = 0;
 
@@ -137,8 +129,6 @@ void loop() {
     Serial.print(luminosite);
     Serial.print("% brut ");
     Serial.print(pot);
-    Serial.print("  PIR ");
-    Serial.print(mouvement ? "MOUVEMENT" : "calme");
     Serial.print("  TEMP ");
     if (bmeOk && !isnan(temperature)) {
       Serial.print(temperature, 1);

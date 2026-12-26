@@ -13,9 +13,8 @@ Full project documentation: [`../README.md`](../README.md). Scenarios:
 | Component | Pin | Notes |
 | --- | --- | --- |
 | BME280 | I2C SDA 21, SCL 22 | Wokwi custom chip at `0x77`; tries `0x76` as fallback for real modules |
-| PIR motion sensor | D32 | HIGH = motion (also auto-lamp) |
-| Potentiometer | D34 | Temperature threshold 15–40 C (analog 0–4095 mapped to 15–40) |
-| IR receiver | D33 | Telecommande (codes ON/OFF, servo, buzzer) |
+| Potentiometer | D34 | Lamp brightness 0–100 % (analog 0–4095 mapped to 0–100) |
+| IR receiver | D27 | Telecommande (codes ON/OFF, servo, buzzer) |
 
 Wokwi circuit: `diagram.json`. Custom BME280 chip files: `bme280.chip.c`,
 `bme280.chip.json`, `bme280.chip.wasm`, `wokwi-api.h`. If WASM is missing, run from
@@ -27,9 +26,9 @@ wokwi-cli chip compile bme280.chip.c
 
 ## Behaviour
 
-- Reads BME280 every second; reads PIR and potentiometer regularly.
-- Publishes `smartsense/device01/telemetry` every 2 s and immediately on motion or
-  brightness change.
+- Reads BME280 every second; reads the potentiometer regularly.
+- Publishes `smartsense/device01/telemetry` every 2 s and immediately on
+  brightness or threshold change.
 - Temperature threshold: default **30.0 °C**, adjustable **15–40 °C** in 0.5 °C steps
   via MQTT `{"action":"set_threshold","value":28.5}` on
   `smartsense/device01/command`.
@@ -41,7 +40,7 @@ wokwi-cli chip compile bme280.chip.c
   them in telemetry as `ai_activity` and `ai_anomaly`, and converts `anomaly` into
   the `ai_anomaly` alert.
 - MQTT client ID `smartsense-publisher`; MQTT buffer **4096 bytes** so the extended
-  AI payload (prediction, motion anomaly, recommendations) fits.
+  AI payload (prediction, recommendations) fits.
 - Broker address `host.wokwi.internal:1883` (Wokwi gateway reaches the PC).
   For real hardware, change `MQTT_HOST` to the PC LAN IP and set Wi-Fi credentials.
 
@@ -57,9 +56,9 @@ Expected: `[SUCCESS]`. Output: `.pio/build/esp32dev/firmware.bin` and `firmware.
 
 In VS Code with PlatformIO and Wokwi extensions: open this folder, then `F1` →
 **Wokwi: Start Simulator**. Serial monitor (115200 baud) shows Wi-Fi, MQTT
-connection, `Abonne a ai`, and published values. Click the BME280 chip to move
-temperature/humidity/pressure sliders; click the PIR + **Simulate Motion**; turn the
-potentiometer to change brightness.
+connection, `Abonne a command et ai`, and published values. Click the BME280 chip to
+move temperature/humidity/pressure sliders; turn the potentiometer to change
+brightness.
 
 ## MQTT summary
 
@@ -69,7 +68,7 @@ Subscribes: `smartsense/device01/command` (`set_threshold`),
 Publishes:
 
 - `smartsense/device01/telemetry` — `device`, `node`, `uptime`, `temperature`,
-  `humidity`, `pressure`, `motion`, `motion_count`, `pot`, `brightness`, `threshold`,
+  `humidity`, `pressure`, `pot`, `brightness`, `threshold`,
   `alert`, `ai_activity`, `ai_anomaly`.
 - `smartsense/device01/alert` — `device`, `alert`, `message`, `temperature`,
   `threshold`, `source`.

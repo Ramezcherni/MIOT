@@ -412,7 +412,7 @@ def generer_evenements_mouvement_synthetiques(seed=42, jours=28):
 def construire_baseline_mouvement(
     evenements, window_s=config.MOTION_BURST_WINDOW_S, source="historique collecte"
 ):
-    """Apprend le profil horaire et le seuil de rafale a partir des evenements PIR."""
+    """Apprend le profil horaire et le seuil de rafale a partir des evenements collectes."""
     from collections import Counter
 
     counts = [0] * 24
@@ -464,7 +464,7 @@ def construire_baseline_mouvement(
 
 
 def detecter_anomalie_mouvement(epoch, recent_epochs, baseline=None, window_s=None):
-    """Compare un evenement PIR au profil horaire et au rythme historique."""
+    """Compare un evenement au profil horaire et au rythme historique."""
     epoch = float(epoch)
     if window_s is None:
         window_s = int((baseline or {}).get("burst_window_s", config.MOTION_BURST_WINDOW_S))

@@ -163,8 +163,6 @@ def mapper_telemetry(data):
         "temperature": round(nombre(data.get("temperature")), 2),
         "humidity": round(nombre(data.get("humidity")), 2),
         "pressure": round(nombre(data.get("pressure")), 2),
-        "motion": 1 if booleen(data.get("motion")) else 0,
-        "motion_count": entier(data.get("motion_count")),
         "pot": entier(data.get("pot")),
         "pot_brightness": round(nombre(data.get("brightness")), 1),
         "threshold": round(nombre(data.get("threshold"), 30.0), 2),
@@ -195,9 +193,8 @@ def mapper_status(data):
 
 
 def mapper_ai(data):
-    """Resultats IA complets -> cles ThingsBoard (prediction, mouvement, recommandations)."""
+    """Resultats IA complets -> cles ThingsBoard (prediction, recommandations)."""
     pred = data.get("temperature_prediction") or {}
-    mouv = data.get("motion_anomaly") or {}
     recs = data.get("recommendations") or []
     collecte = data.get("collecte") or {}
     modele = data.get("model") or {}
@@ -215,16 +212,10 @@ def mapper_ai(data):
         "ai_temp_trend_per_min": round(nombre(pred.get("trend_per_min")), 3),
         "ai_temp_mode": str(pred.get("mode") or ""),
         "ai_temp_source": str(pred.get("source") or ""),
-        "ai_motion_anomaly": 1 if booleen(mouv.get("detected")) else 0,
-        "ai_motion_score": round(nombre(mouv.get("score")), 3),
-        "ai_motion_reason": str(mouv.get("reason") or ""),
-        "ai_motion_events_per_min": entier(mouv.get("events_last_minute")),
-        "ai_motion_burst_limit": entier(mouv.get("burst_limit"), 3),
         "ai_recommendation_count": len(recs),
         "ai_model_loaded": 1 if booleen(modele.get("charge")) else 0,
         "ai_model_mode": str(modele.get("mode") or ""),
         "ai_collected_rows": entier(collecte.get("lignes")),
-        "ai_motion_events_total": entier(collecte.get("evenements_mouvement")),
     }
     for index, rec in enumerate(recs[:4], start=1):
         if not isinstance(rec, dict):

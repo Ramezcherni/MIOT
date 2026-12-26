@@ -24,9 +24,8 @@ def analyser_usage(rows):
     stats = {
         "mesures": n,
         "mode_auto_pct": 0.0,
-        "lampe_sans_mouvement_pct": 0.0,
         "luminosite_moyenne": 0.0,
-        "porte_sans_mouvement_pct": 0.0,
+        "porte_ouverte_pct": 0.0,
         "temp_min": 0.0,
         "temp_moyenne": 0.0,
         "temp_max": 0.0,
@@ -41,13 +40,11 @@ def analyser_usage(rows):
     n_auto = sum(1 for r in mode_rows if r["mode"] == MODE_AUTO)
 
     light_on = [r for r in lignes if r["light"]]
-    light_idle = sum(1 for r in light_on if not r["motion"])
     lum_moy = (
         sum(r["brightness"] for r in light_on) / len(light_on) if light_on else 0.0
     )
 
     door_open = [r for r in lignes if r["door_open"]]
-    door_idle = sum(1 for r in door_open if not r["motion"])
 
     temp_min = min(r["temperature"] for r in lignes)
     temp_max = max(r["temperature"] for r in lignes)
@@ -63,9 +60,8 @@ def analyser_usage(rows):
     stats.update(
         {
             "mode_auto_pct": _pct(n_auto, len(mode_rows)),
-            "lampe_sans_mouvement_pct": _pct(light_idle, len(light_on)),
             "luminosite_moyenne": round(lum_moy, 1),
-            "porte_sans_mouvement_pct": _pct(door_idle, len(door_open)),
+            "porte_ouverte_pct": _pct(len(door_open), n),
             "temp_min": round(temp_min, 2),
             "temp_moyenne": round(temp_moy, 2),
             "temp_max": round(temp_max, 2),
@@ -110,7 +106,7 @@ def generer_recommandations(rows):
                     "titre": "Mode manuel",
                     "message": (
                         "Le mode manuel est actif {:.0f} % du temps : le mode auto "
-                        "laisse le PIR et la temperature piloter les actionneurs."
+                        "laisse la temperature piloter le volet."
                     ).format(100.0 - stats["mode_auto_pct"]),
                     "commande": {"action": "mode", "mode": "auto"},
                 }
@@ -118,21 +114,6 @@ def generer_recommandations(rows):
 
         # 2) Eclairage.
         if (
-            stats["_n_light_on"] >= 8
-            and stats["lampe_sans_mouvement_pct"] >= 35.0
-        ):
-            recs.append(
-                {
-                    "priorite": 1,
-                    "titre": "Eclairage inutile",
-                    "message": (
-                        "Lampe allumee sans mouvement {:.0f} % du temps : reduisez "
-                        "le delai d'extinction ou repassez en mode auto."
-                    ).format(stats["lampe_sans_mouvement_pct"]),
-                    "commande": {"action": "mode", "mode": "auto"},
-                }
-            )
-        elif (
             stats["_n_light_on"] >= 8
             and stats["luminosite_moyenne"] > 78.0
         ):
@@ -152,16 +133,16 @@ def generer_recommandations(rows):
         # 3) Porte.
         if (
             stats["_n_door_open"] >= 8
-            and stats["porte_sans_mouvement_pct"] >= 30.0
+            and stats["porte_ouverte_pct"] >= 30.0
         ):
             recs.append(
                 {
                     "priorite": 2,
-                    "titre": "Porte ouverte sans mouvement",
+                    "titre": "Volet souvent ouvert",
                     "message": (
-                        "Porte ouverte sans mouvement {:.0f} % du temps : verifiez "
-                        "le mode manuel ou le delai de fermeture automatique."
-                    ).format(stats["porte_sans_mouvement_pct"]),
+                        "Volet ouvert {:.0f} % du temps : verifiez "
+                        "le mode manuel ou la commande du servo."
+                    ).format(stats["porte_ouverte_pct"]),
                     "commande": {"action": "mode", "mode": "auto"}
                     if stats["mode_auto_pct"] < 80.0
                     else None,

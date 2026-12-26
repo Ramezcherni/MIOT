@@ -1,22 +1,23 @@
-// Scenario reel : climatiseur de la piece.
-// La telecommande commande la clim. Les capteurs decident du refroidissement.
+// Scenario climatiseur.
+// La telecommande commande la clim. Le potentiometre commande le volet.
 //
-// 1 allumer          2 eteindre
+// 1 allumer, servo a 30 degres
+// 2 eteindre, servo a 0
 // 3 consigne -1      4 consigne +1
 // 5 temperature      6 consigne
 // 7 etat complet
 // 8 volet ouvert     9 volet ferme
 // 0 silence
-// OK mode auto       * mode eco
+// OK mode auto
 // haut/bas consigne  gauche/droite ventilateur
 //
-// LED verte : clim en train de refroidir, luminosite = ventilateur.
+// Apres la touche 1, tourner le potentiometre fait tourner le servo
+// du meme mouvement.
+// LED verte : clim en train de refroidir.
 // LED rouge : temperature au-dessus de la consigne.
-// Servo : volet ouvert pendant le refroidissement.
 // Buzzer : bip a chaque touche, alarme si trop chaud et clim eteinte.
-// PIR : en mode eco, sans presence, le refroidissement baisse.
-// Potentiometre : angle du servo, de 0 a 180 degres.
 // LCD : etat de la clim.
+// Servo : fil jaune sur D14.
 
 #include <Arduino.h>
 #include <Wire.h>
@@ -33,7 +34,6 @@ const int PIN_LED_ROUGE = 26;
 
 struct Message {
   int luminosite;
-  int mouvement;
   float temperature;
   int bmeOk;
   int consigne;
@@ -42,31 +42,13 @@ struct Message {
 
 LiquidCrystal_I2C lcd27(0x27, 16, 2);
 LiquidCrystal_I2C lcd3F(0x3F, 16, 2);
-LiquidCrystal_I2C lcd20(0x20, 16, 2);
-LiquidCrystal_I2C lcd38(0x38, 16, 2);
 LiquidCrystal_I2C* lcd = &lcd27;
 Servo volet;
 bool lcdPresent = false;
-
-void definirServo(int angle) {
-  angle = constrain(angle, 0, 180);
-  if (!volet.attached()) {
-    volet.setPeriodHertz(50);
-    volet.attach(PIN_SERVO, 500, 2400);
-  }
-  for (int i = 0; i < 3; i++) {
-    volet.write(angle);
-    delay(120);
-  }
-  Serial.print("PWM servo D14 -> ");
-  Serial.print(angle);
-  Serial.println(" deg");
-  delay(300);
-}
+int angleVolet = 0;
 
 volatile bool messageRecu = false;
-volatile int ventilateurPot = 50;
-volatile int mouvement = 0;
+volatile int potPourcent = 0;
 volatile float temperature = NAN;
 volatile int bmeOk = 0;
 volatile uint32_t toucheRecue = 0;
@@ -74,21 +56,31 @@ volatile unsigned long dernierMessage = 0;
 
 bool climOn = false;
 bool modeAuto = true;
-bool modeEco = false;
 bool silence = false;
-bool voletManuel = false;
+bool suiviPot = false;
 int consigne = 24;
 int ventilateur = 50;
-int angleVolet = 0;
 int affichage = 0;
+int potReference = 0;
+int dernierPot = -1;
 unsigned long dernierIrMs = 0;
 unsigned long dernierLcd = 0;
 unsigned long buzzerJusqu = 0;
-unsigned long dernierMouvementMs = 0;
 uint32_t dernierCode = 0;
-int dernierPot = -1;
-int potReference = 0;
-bool suiviPot = false;
+
+void definirServo(int angle) {
+  angle = constrain(angle, 0, 180);
+  if (!volet.attached()) {
+    volet.setPeriodHertz(50);
+    volet.attach(PIN_SERVO, 500, 2400);
+  }
+  if (angle == angleVolet) return;
+  volet.write(angle);
+  angleVolet = angle;
+  Serial.print("Servo D14 -> ");
+  Serial.print(angle);
+  Serial.println(" deg");
+}
 
 bool lireNec(uint32_t& code) {
   if (digitalRead(PIN_IR) == HIGH) return false;
@@ -127,15 +119,9 @@ void onReceive(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
   if (len != sizeof(Message)) return;
   Message message;
   memcpy(&message, data, sizeof(message));
-  if (message.touche != 0) {
-    Serial.print("ESP-NOW code ");
-    Serial.println(message.touche, HEX);
-  }
-  ventilateurPot = constrain(message.luminosite, 0, 100);
-  mouvement = message.mouvement ? 1 : 0;
+  potPourcent = constrain(message.luminosite, 0, 100);
   temperature = message.temperature;
   bmeOk = message.bmeOk;
-  consigne = constrain(message.consigne, 16, 30);
   if (message.touche != 0) toucheRecue = message.touche;
   dernierMessage = millis();
   messageRecu = true;
@@ -157,11 +143,6 @@ bool tropChaud() {
   return temperatureOk() && temperature > (float)consigne;
 }
 
-bool presence() {
-  if (mouvement) dernierMouvementMs = millis();
-  return mouvement || (dernierMouvementMs != 0 && millis() - dernierMouvementMs < 10000);
-}
-
 bool doitRefroidir() {
   if (!climOn) return false;
   if (!modeAuto) return true;
@@ -176,26 +157,16 @@ void bip() {
 
 void appliquerSorties() {
   bool lien = messageRecu && millis() - dernierMessage < 2000;
-  if (lien) dernierPot = ventilateurPot;
+  if (lien) dernierPot = potPourcent;
 
-  if (suiviPot && lien) {
-    int cible = constrain(30 + (ventilateurPot - potReference) * 180 / 100, 0, 180);
-    if (cible != angleVolet) {
-      angleVolet = cible;
-      volet.write(angleVolet);
-      Serial.print("Pot ");
-      Serial.print(ventilateurPot);
-      Serial.print("% -> Volet ");
-      Serial.print(angleVolet);
-      Serial.println(" deg");
-    }
+  if (suiviPot && lien && dernierPot >= 0) {
+    int cible = constrain(30 + (dernierPot - potReference) * 150 / 100, 0, 180);
+    definirServo(cible);
   }
 
-  bool eco = modeEco && lien && !presence();
   bool froid = doitRefroidir();
-
   int duty = 0;
-  if (froid) duty = eco ? 25 : map(constrain(ventilateur, 0, 100), 0, 100, 15, 255);
+  if (froid) duty = map(constrain(ventilateur, 0, 100), 0, 100, 15, 255);
   ledcWrite(PIN_LED_VERTE, duty);
 
   digitalWrite(PIN_LED_ROUGE, tropChaud() ? HIGH : LOW);
@@ -222,7 +193,7 @@ void afficher() {
     snprintf(l1, sizeof(l1), "%d C", consigne);
   } else if (affichage == 3) {
     snprintf(l0, sizeof(l0), "%s %s", climOn ? "ON" : "OFF", modeAuto ? "AUTO" : "MANU");
-    snprintf(l1, sizeof(l1), "V:%d P:%s", ventilateur, mouvement ? "OUI" : "NON");
+    snprintf(l1, sizeof(l1), "V:%d A:%3d", ventilateur, angleVolet);
   } else {
     snprintf(l0, sizeof(l0), "Clim:%s %2dC", climOn ? "ON " : "OFF", consigne);
     if (temperatureOk()) snprintf(l1, sizeof(l1), "T:%4.1f A:%3d", (float)temperature, angleVolet);
@@ -242,21 +213,19 @@ void appliquer(uint32_t code) {
     case 0xBA45FF00:
     case 0xFF30CF:
       climOn = true;
-      voletManuel = false;
-      suiviPot = false;
-      definirServo(90);
+      suiviPot = true;
+      potReference = dernierPot >= 0 ? dernierPot : potPourcent;
+      definirServo(30);
       affichage = 0;
-      Serial.println("Clim ON");
-      Serial.println("Volet 90 deg");
+      Serial.println("Touche 1 / Clim ON / Servo 30");
       break;
     case 0xB946FF00:
     case 0xFF18E7:
       climOn = false;
       suiviPot = false;
-      voletManuel = false;
       definirServo(0);
       affichage = 0;
-      Serial.println("Clim OFF");
+      Serial.println("Touche 2 / Clim OFF / Servo 0");
       break;
     case 0xB847FF00:
     case 0xAD52FF00:
@@ -266,12 +235,13 @@ void appliquer(uint32_t code) {
       break;
     case 0xBB44FF00:
     case 0xE718FF00:
-      affichage = 1;
-      Serial.println("Temperature");
+      consigne = constrain(consigne + 1, 16, 30);
+      affichage = 2;
+      Serial.println("Consigne +");
       break;
     case 0xBF40FF00:
-      affichage = 2;
-      Serial.println("Consigne");
+      affichage = 1;
+      Serial.println("Temperature");
       break;
     case 0xBC43FF00:
       affichage = 2;
@@ -283,18 +253,16 @@ void appliquer(uint32_t code) {
       Serial.println("Etat");
       break;
     case 0xEA15FF00:
-      voletManuel = true;
+      suiviPot = false;
       modeAuto = false;
-      angleVolet = 90;
-      volet.write(90);
+      definirServo(90);
       affichage = 0;
       Serial.println("Volet ouvert");
       break;
     case 0xF609FF00:
-      voletManuel = true;
+      suiviPot = false;
       modeAuto = false;
-      angleVolet = 0;
-      volet.write(0);
+      definirServo(0);
       affichage = 0;
       Serial.println("Volet ferme");
       break;
@@ -306,14 +274,12 @@ void appliquer(uint32_t code) {
       break;
     case 0xE31CFF00:
       modeAuto = true;
-      voletManuel = false;
       affichage = 0;
       Serial.println("Mode auto");
       break;
     case 0xE916FF00:
-      modeEco = !modeEco;
       affichage = 3;
-      Serial.println(modeEco ? "Eco ON" : "Eco OFF");
+      Serial.println("Etat");
       break;
     case 0xF708FF00:
       ventilateur = constrain(ventilateur - 10, 0, 100);
@@ -350,30 +316,22 @@ void setup() {
   ledcWrite(PIN_LED_VERTE, 0);
 
   Wire.begin(21, 22);
-  Wire.setClock(10000);
+  Wire.setClock(100000);
   delay(100);
+
   lcdPresent = false;
-  Serial.println("Scan I2C LCD:");
-  for (uint8_t adresse = 1; adresse < 127; adresse++) {
-    Wire.beginTransmission(adresse);
+  Wire.beginTransmission(0x27);
+  if (Wire.endTransmission() == 0) {
+    lcd = &lcd27;
+    lcdPresent = true;
+  } else {
+    Wire.beginTransmission(0x3F);
     if (Wire.endTransmission() == 0) {
-      Serial.print("I2C trouve: 0x");
-      Serial.println(adresse, HEX);
-      if (adresse == 0x27) {
-        lcd = &lcd27;
-        lcdPresent = true;
-      } else if (adresse == 0x3F) {
-        lcd = &lcd3F;
-        lcdPresent = true;
-      } else if (adresse == 0x20) {
-        lcd = &lcd20;
-        lcdPresent = true;
-      } else if (adresse == 0x38) {
-        lcd = &lcd38;
-        lcdPresent = true;
-      }
+      lcd = &lcd3F;
+      lcdPresent = true;
     }
   }
+
   if (lcdPresent) {
     lcd->init();
     lcd->backlight();
@@ -385,15 +343,7 @@ void setup() {
   volet.setPeriodHertz(50);
   volet.attach(PIN_SERVO, 500, 2400);
   volet.write(0);
-  delay(500);
-  Serial.println("Test servo: 0 -> 90 -> 180 -> 0");
-  volet.write(0);
-  delay(500);
-  volet.write(90);
-  delay(500);
-  volet.write(180);
-  delay(500);
-  volet.write(0);
+  angleVolet = 0;
 
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();

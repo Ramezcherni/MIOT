@@ -3,16 +3,14 @@
 
 Fonctionne en deux temps :
   1. COLLECTE : tant qu'aucun modele n'est entraine, le service ecoute MQTT,
-     collecte la telemetrie + l'etat du Subscriber dans AI/donnees_historiques.csv
-     et les evenements PIR dans AI/evenements_mouvement.csv. Les reponses IA
-     utilisent des regles de secours (tendance lineaire, profil jour/nuit) et
+     collecte la telemetrie + l'etat du Subscriber dans AI/donnees_historiques.csv.
+     Les reponses IA utilisent des regles de secours (tendance lineaire) et
      les recommandations d'usage sont deja calculees.
   2. MODELE : apres `python AI/train.py`, le modele AI/modele_ia.joblib est
      charge (et recharge automatiquement s'il est retraine), puis le service
      publie sur smartsense/device01/ai :
        - activity / anomaly (compatibilite Publisher)
        - temperature_prediction (depassement du seuil dans l'horizon)
-       - motion_anomaly (horaire inhabituel / rafale PIR)
        - recommendations (reglages d'automatisation)
        - collecte / model (transparence)
 
@@ -374,16 +372,14 @@ def peut_publier(client_mqtt, payload, maintenant):
     dernier_message_publie = payload
 
     pred = payload.get("temperature_prediction", {})
-    mouv = payload.get("motion_anomaly", {})
     print(
         "[IA] {} | activite={} anomalie={} | depassement={} ({:.0%}) | "
-        "mouvement_anormal={} | {} recommandation(s) | collecte={} lignes".format(
+        "{} recommandation(s) | collecte={} lignes".format(
             payload["updated_at"],
             payload.get("activity"),
             "oui" if payload.get("anomaly") else "non",
             "oui" if pred.get("exceeds_threshold") else "non",
             float(pred.get("probability", 0.0)),
-            "oui" if mouv.get("detected") else "non",
             len(payload.get("recommendations") or []),
             payload.get("collecte", {}).get("lignes", 0),
         )
@@ -433,51 +429,6 @@ def traiter_telemetry(data, client_mqtt):
     maintenant = time.time()
     charger_modele()
 
-    mouvement = features.booleen(data.get("motion"))
-    if mouvement and dernier_mouvement is not True:
-        recent_events.append(maintenant)
-        baseline = (modele or {}).get("motion_baseline")
-        fenetre = int((baseline or {}).get("burst_window_s", config.MOTION_BURST_WINDOW_S))
-        resultat = features.detecter_anomalie_mouvement(
-            maintenant, list(recent_events), baseline, window_s=fenetre
-        )
-        debut_mouvement = maintenant
-        if resultat.get("detected"):
-            dernier_motion_anomaly = resultat
-            dernier_motion_detecte_epoch = maintenant
-            motion_anomaly_active_until = maintenant + config.MOTION_ANOMALY_HOLD_S
-            print(
-                "[IA] MOUVEMENT INHABITUEL : {} (heure {}, {} evenements/min)".format(
-                    resultat.get("reason"),
-                    resultat.get("hour"),
-                    resultat.get("events_last_minute"),
-                )
-            )
-    elif not mouvement and dernier_mouvement is True:
-        if debut_mouvement is not None:
-            duree = max(0.0, maintenant - debut_mouvement)
-            heure, weekday = features.heure_locale(debut_mouvement)
-            ajouter_ligne(
-                config.MOTION_EVENTS_PATH,
-                config.COLONNES_MOUVEMENT,
-                {
-                    "timestamp": time.strftime(
-                        "%Y-%m-%d %H:%M:%S", time.localtime(debut_mouvement)
-                    ),
-                    "epoch": round(debut_mouvement, 3),
-                    "hour": heure,
-                    "weekday": weekday,
-                    "duration_s": round(duree, 2),
-                    "temperature": round(features.nombre(data.get("temperature")), 2),
-                    "threshold": round(
-                        features.nombre(data.get("threshold"), 30.0), 2
-                    ),
-                },
-            )
-            evenements_total += 1
-        debut_mouvement = None
-    dernier_mouvement = mouvement
-
     ligne = construire_ligne(data, maintenant)
     ajouter_ligne(config.HISTORY_PATH, config.COLONNES_HISTORIQUE, ligne)
     total_lignes += 1
@@ -499,8 +450,7 @@ def traiter_telemetry(data, client_mqtt):
 
     heure = ligne["hour"]
     activite, anomalie_env = predire_activite_et_environnement(data, heure)
-    etat_mouv = etat_mouvement(maintenant)
-    anomalie_globale = bool(anomalie_env or etat_mouv.get("detected"))
+    anomalie_globale = bool(anomalie_env)
 
     payload = {
         "source": "ai-service",
@@ -508,12 +458,10 @@ def traiter_telemetry(data, client_mqtt):
         "anomaly": anomalie_globale,
         "env_anomaly": bool(anomalie_env),
         "temperature_prediction": prediction,
-        "motion_anomaly": etat_mouv,
         "recommendations": dernieres_recommandations,
         "usage_stats": dernieres_stats,
         "collecte": {
             "lignes": total_lignes,
-            "evenements_mouvement": evenements_total,
             "fenetre": len(historique),
             "horizon_temperature_s": config.HORIZON_TEMPERATURE_S,
         },
@@ -572,15 +520,15 @@ def main():
     charger_historique()
     charger_evenements()
     charger_modele(force=True)
-    print(f"[IA] historique : {total_lignes} mesure(s), {evenements_total} evenement(s) PIR")
+    print(f"[IA] historique : {total_lignes} mesure(s)")
     if modele is None:
         print(
             "[IA] mode collecte actif : les donnees s'accumulent dans AI/. "
             "Lancez python AI/train.py quand assez de donnees sont collectees."
         )
     print(
-        "[IA] seuils : horizon temperature {} s, rafale mouvement {} s".format(
-            config.HORIZON_TEMPERATURE_S, config.MOTION_BURST_WINDOW_S
+        "[IA] seuils : horizon temperature {} s".format(
+            config.HORIZON_TEMPERATURE_S
         )
     )
 

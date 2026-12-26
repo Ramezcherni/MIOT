@@ -20,9 +20,9 @@ Local topics subscribed by `forwarder.py` (prefix `smartsense/<DEVICE_ID>/`, def
 
 | Local topic | ThingsBoard device | ThingsBoard destination | Mapped content |
 | --- | --- | --- | --- |
-| `telemetry` | **Publisher** | `v1/devices/me/telemetry` | sensors, motion, pot brightness, threshold, current alert, AI activity/anomaly |
+| `telemetry` | **Publisher** | `v1/devices/me/telemetry` | sensors, pot brightness, threshold, current alert, AI activity/anomaly |
 | `alert` | **Publisher** | `v1/devices/me/telemetry` | last alert code/message/active/source/temperature/threshold |
-| `ai` | **Publisher** | `v1/devices/me/telemetry` | full AI results: temperature prediction, motion anomaly, recommendation count/text, model & collection info |
+| `ai` | **Publisher** | `v1/devices/me/telemetry` | full AI results: temperature prediction, recommendation count/text, model & collection info |
 | `status` | **Subscriber** | `v1/devices/me/telemetry` | mode, subscriber online, light, light brightness, servo, door, buzzer, LED, uptime |
 
 Each device receives its own attributes on connect to `v1/devices/me/attributes`:
@@ -152,8 +152,6 @@ status/actuator keys.
 | `temperature` | number (°C) | BME280 temperature |
 | `humidity` | number (%) | BME280 humidity |
 | `pressure` | number (hPa) | BME280 pressure |
-| `motion` | 0/1 | PIR motion |
-| `motion_count` | integer | Publisher motion counter |
 | `pot` | integer (0–4095) | Raw potentiometer ADC |
 | `pot_brightness` | number (0–100) | Potentiometer brightness setting |
 | `threshold` | number (°C) | Current temperature threshold |
@@ -193,17 +191,6 @@ status/actuator keys.
 | `ai_collected_rows` | integer | Collected history rows |
 | `ai_activity` / `ai_anomaly` / `ai_env_anomaly` | string/0-1 | Legacy activity + global/environment anomaly |
 
-### AI motion anomaly (from `ai`, Publisher device)
-
-| Key | Type | Meaning |
-| --- | --- | --- |
-| `ai_motion_anomaly` | 0/1 | Unusual motion detected |
-| `ai_motion_score` | 0..1 | Anomaly score |
-| `ai_motion_reason` | string | `normal`, `horaire_inhabituel`, `rafale_inhabituelle`, or combination `+` |
-| `ai_motion_events_per_min` | integer | PIR events in recent window |
-| `ai_motion_burst_limit` | integer | Learned/fallback burst limit |
-| `ai_motion_events_total` | integer | Collected motion events count |
-
 ### AI recommendations (from `ai`, Publisher device)
 
 | Key | Type | Meaning |
@@ -228,8 +215,8 @@ status/actuator keys.
 ## 4. Suggested ThingsBoard dashboard widgets
 
 Create dashboards in ThingsBoard bound to the matching device entity:
-- **Publisher dashboard** (`SmartSense Publisher`): sensors, AI prediction, motion
-  anomaly, recommendations and alerts.
+- **Publisher dashboard** (`SmartSense Publisher`): sensors, AI prediction,
+  recommendations and alerts.
 - **Subscriber dashboard** (`SmartSense Subscriber`): mode, lamp, door, buzzer, LED,
   online state and uptime.
 
@@ -239,20 +226,15 @@ Suggested widgets:
    chart with keys `temperature`, `humidity`, `pressure`.
 2. **Lamp and door state** — Subscriber device, state/boolean widgets or cards with
    `light`, `light_brightness`, `door_open`, `servo`, `mode`, `subscriber_online`.
-3. **Motion indicator** — Publisher device, boolean/status widget for `motion`, plus
-   chart for `motion_count`.
-4. **AI temperature prediction card** — Publisher device, value/gauge cards:
+3. **AI temperature prediction card** — Publisher device, value/gauge cards:
    - boolean/status for `ai_temp_exceeds` (label "Dépassement prévu");
    - percentage/vertical gauge for `ai_temp_probability`;
    - value cards for `ai_temp_predicted` and `ai_temp_current` vs `ai_temp_threshold`;
    - text/status for `ai_temp_mode` (`modele` or `heuristique`).
-5. **AI motion anomaly card** — Publisher device, status for `ai_motion_anomaly` (0/1), text for
-   `ai_motion_reason`, charts for `ai_motion_events_per_min` and
-   `ai_motion_burst_limit`.
-6. **AI recommendations** — Publisher device, HTML/value card showing
+4. **AI recommendations** — Publisher device, HTML/value card showing
    `ai_recommendation_count` and `ai_recommendation_1`..`_4` (or a table widget with
    those keys).
-7. **Alerts** — Publisher device, status card for `alert_active` and `last_alert`,
+5. **Alerts** — Publisher device, status card for `alert_active` and `last_alert`,
    text for `last_alert_message`, chart for `last_alert_temperature`.
 
 Widgets can use the default time window ("Last 1 minute") for live classroom demo;

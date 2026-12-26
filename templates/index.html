@@ -393,9 +393,9 @@
           <div class="kpi-sub" id="h-bright">En attente du publisher</div>
         </div>
         <div class="kpi">
-          <div class="kpi-top"><span class="kpi-label">Mouvement (PIR)</span><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="5" r="2"/><path d="M9 21l1.5-6L8 13l1-4 3-1 3 2 2 4M10.5 15L13 21"/></svg></span></div>
-          <div class="kpi-val" id="v-motion">—</div>
-          <div class="kpi-sub" id="h-motion">Compteur : —</div>
+          <div class="kpi-top"><span class="kpi-label">Seuil température</span><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3v12"/><circle cx="12" cy="18" r="3"/><path d="M8 8h8"/></svg></span></div>
+          <div class="kpi-val" id="v-seuil">—</div>
+          <div class="kpi-sub" id="h-seuil">Réglable depuis le dashboard</div>
         </div>
         <div class="kpi" id="kpi-alert">
           <div class="kpi-top"><span class="kpi-label">État du système</span><span class="kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l9 16H3L12 3Z"/><path d="M12 9v5M12 17h.01"/></svg></span></div>
@@ -450,8 +450,8 @@
         </article>
 
         <article class="visual span-4">
-          <div class="v-head"><h3>Mouvement (PIR)</h3><span class="v-note"><span class="mono" id="motion-note">—</span></span></div>
-          <div class="chart-box"><canvas id="chart-motion" aria-label="Historique des mouvements"></canvas></div>
+          <div class="v-head"><h3>Luminosité</h3><span class="v-note"><span class="mono" id="bright-note">—</span> %</span></div>
+          <div class="chart-box"><canvas id="chart-bright" aria-label="Historique de la luminosité"></canvas></div>
         </article>
 
         <article class="visual span-12 flow-panel" id="architecture">
@@ -490,10 +490,10 @@
               <div class="ia-v" id="ia-temp-val">—</div>
               <div class="ia-d" id="ia-temp-detail">En attente du service IA…</div>
             </div>
-            <div class="ia-card" id="ia-motion-card">
-              <div class="ia-k">2. Anomalie de mouvement (PIR / heure)</div>
-              <div class="ia-v" id="ia-motion-val">—</div>
-              <div class="ia-d" id="ia-motion-detail">En attente du service IA…</div>
+            <div class="ia-card" id="ia-trend-card">
+              <div class="ia-k">2. Tendance température</div>
+              <div class="ia-v" id="ia-trend-val">—</div>
+              <div class="ia-d" id="ia-trend-detail">En attente du service IA…</div>
             </div>
             <div class="ia-card">
               <div class="ia-k">3. Recommandations d'automatisation</div>
@@ -848,43 +848,10 @@ function drawDonut(points){
   ).join('');
 }
 
-function drawMotion(points){
-  const canvas = $('#chart-motion');
-  const sc = setupCanvas(canvas);
-  if(!sc) return;
-  const {ctx, w, h} = sc;
-  const pad = {l:30, r:10, t:10, b:22};
-  const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
-  ctx.font = '10.5px Consolas, monospace';
-
-  if(!points || points.length < 2){ drawEmpty(ctx, w, h, 'En attente de données…'); return; }
-
-  ctx.strokeStyle = COLORS.grid;
-  ctx.beginPath();
-  ctx.moveTo(pad.l, pad.t + ph/2); ctx.lineTo(pad.l + pw, pad.t + ph/2);
-  ctx.moveTo(pad.l, pad.t); ctx.lineTo(pad.l, pad.t + ph); ctx.lineTo(pad.l + pw, pad.t + ph);
-  ctx.stroke();
-  ctx.fillStyle = COLORS.dim;
-  ctx.fillText('1', pad.l - 9, pad.t + 8);
-  ctx.fillText('0', pad.l - 9, pad.t + ph + 2);
-
-  const barW = Math.max(1, pw / points.length - 1);
-  points.forEach((p, i) => {
-    const x = pad.l + pw * (i / (points.length - 1));
-    if(p.motion){
-      ctx.fillStyle = COLORS.gold;
-      ctx.fillRect(x, pad.t + 4, barW, ph - 6);
-    } else {
-      ctx.fillStyle = 'rgba(143,153,168,.22)';
-      ctx.fillRect(x, pad.t + ph - 3, barW, 3);
-    }
-  });
-
-  ctx.fillStyle = COLORS.dim;
-  ctx.fillText(points[0].heure, pad.l, h - 5);
-  ctx.textAlign = 'right';
-  ctx.fillText(points[points.length - 1].heure, pad.l + pw, h - 5);
-  ctx.textAlign = 'left';
+function drawBrightness(points){
+  drawSeriesChart($('#chart-bright'), points,
+    [{key:'brightness', color:COLORS.gold, width:2, fill:'rgba(242,200,17,.14)', dot:true}],
+    {minFloor:0, maxCeil:100, format:(v)=>Math.round(v).toString()});
 }
 
 function majSelectIa(activites){
@@ -919,7 +886,7 @@ function redessiner(){
   drawSeriesChart($('#chart-pres'), pts,
     [{key:'pressure', color:'#c3ccd8', width:2, fill:'rgba(195,204,216,.10)', dot:true}],
     {format:(v, d)=>v.toFixed(d)});
-  drawMotion(pts);
+  drawBrightness(pts);
 }
 
 async function rafraichir(){
@@ -1004,9 +971,9 @@ async function rafraichir(){
     $('#h-bright').textContent = 'Lampe : ' + (lampeOn ? 'ON' : 'OFF') + ' · ' + lampeBr.toFixed(0) + ' %';
     $('#h-bright').className = 'kpi-sub ' + (lampeOn ? 'on' : '');
 
-    $('#v-motion').textContent = t.motion ? 'Mouvement' : 'Calme';
-    $('#v-motion').className = 'kpi-val ' + (t.motion ? 'on' : 'off');
-    $('#h-motion').textContent = 'Compteur : ' + (t.motion_count ?? 0);
+    const seuil = t.threshold != null ? Number(t.threshold) : 30;
+    $('#v-seuil').innerHTML = seuil.toFixed(1) + ' <small>°C</small>';
+    $('#h-seuil').textContent = 'Seuil d\'alerte température';
 
     // La telemetrie fait foi : un champ alert vide ou nul = pas d'alerte.
     const code = (t.alert && t.alert !== 'cleared') ? t.alert : null;
@@ -1029,7 +996,7 @@ async function rafraichir(){
       box.textContent = 'Aucune alerte. Le système fonctionne normalement.';
     }
   } else {
-    ['v-temp','v-hum','v-pres','v-bright','v-motion','v-alert'].forEach((id) => {
+    ['v-temp','v-hum','v-pres','v-bright','v-seuil','v-alert'].forEach((id) => {
       $('#' + id).textContent = '—';
     });
     $('.kpi-val#v-alert').className = 'kpi-val off';
@@ -1050,8 +1017,7 @@ async function rafraichir(){
     $('#temp-max').textContent = Math.max(...temps).toFixed(1) + ' °C';
     $('#hum-note').textContent = Number(pts[pts.length - 1].humidity).toFixed(0);
     $('#pres-note').textContent = Number(pts[pts.length - 1].pressure).toFixed(0);
-    const mvts = pts.filter((p) => p.motion).length;
-    $('#motion-note').textContent = mvts + ' actif' + (mvts > 1 ? 's' : '');
+    $('#bright-note').textContent = Number(pts[pts.length - 1].brightness ?? 0).toFixed(0);
   }
   redessiner();
 
@@ -1098,7 +1064,7 @@ async function rafraichir(){
     $('#ai-activity').value = ia.activity;
   }
 
-  // Panneau IA : prediction temperature, anomalie mouvement, recommandations.
+  // Panneau IA : prediction temperature, tendance, recommandations.
   const pred = ia.temperature_prediction || {};
   const carteTemp = $('#ia-temp-card');
   if(pred.exceeds_threshold === undefined){
@@ -1119,25 +1085,23 @@ async function rafraichir(){
       (pred.mode === 'modele' ? 'modèle IA (' + (pred.source || 'historique') + ')' : 'règle de secours');
   }
 
-  const mouv = ia.motion_anomaly || {};
-  const carteMouv = $('#ia-motion-card');
-  if(mouv.detected === undefined){
-    carteMouv.className = 'ia-card';
-    $('#ia-motion-val').textContent = '—';
-    $('#ia-motion-val').className = 'ia-v';
-    $('#ia-motion-detail').textContent = 'En attente du service IA…';
+  const carteTrend = $('#ia-trend-card');
+  if(pred.predicted_temperature === undefined && pred.trend_per_min === undefined){
+    carteTrend.className = 'ia-card';
+    $('#ia-trend-val').textContent = '—';
+    $('#ia-trend-val').className = 'ia-v';
+    $('#ia-trend-detail').textContent = 'En attente du service IA…';
   } else {
-    const mouvOn = !!mouv.detected;
-    carteMouv.className = 'ia-card' + (mouvOn ? ' bad' : '');
-    $('#ia-motion-val').textContent = mouvOn ? 'Mouvement inhabituel' : 'Mouvement normal';
-    $('#ia-motion-val').className = 'ia-v ' + (mouvOn ? 'bad' : 'on');
-    let detailMouv =
-      'Heure ' + (mouv.hour ?? '—') + ' h · ' + (mouv.events_last_minute ?? 0) +
-      ' événement(s)/min (seuil rafale ' + (mouv.burst_limit ?? '—') + ') · historique ' +
-      (mouv.hour_events_history ?? 0) + ' à cette heure · ' + (mouv.reason || 'normal');
-    if(mouv.last_detected_at) detailMouv += ' · dernier ' + mouv.last_detected_at;
-    if(mouv.mode) detailMouv += ' · ' + (mouv.mode === 'modele' ? 'modèle IA' : 'règle de secours');
-    $('#ia-motion-detail').textContent = detailMouv;
+    const trend = Number(pred.trend_per_min ?? 0);
+    const rising = trend > 0.05;
+    carteTrend.className = 'ia-card' + (rising && pred.exceeds_threshold ? ' warn' : '');
+    $('#ia-trend-val').textContent = rising ? 'Température en hausse' : (trend < -0.05 ? 'Température en baisse' : 'Température stable');
+    $('#ia-trend-val').className = 'ia-v ' + (rising && pred.exceeds_threshold ? 'bad' : 'on');
+    $('#ia-trend-detail').textContent =
+      'Actuelle ' + Number(pred.current_temperature ?? 0).toFixed(1) +
+      ' °C · prévue ' + Number(pred.predicted_temperature ?? 0).toFixed(1) +
+      ' °C · tendance ' + trend.toFixed(2) + ' °C/min · seuil ' +
+      Number(pred.threshold ?? 0).toFixed(1) + ' °C';
   }
 
   const recs = ia.recommendations || [];
@@ -1162,8 +1126,7 @@ async function rafraichir(){
       ? ('Modèle IA actif' + (mod.temperature_source ? ' · ' + mod.temperature_source : ''))
       : 'Mode collecte (règles de secours)';
     $('#ia-collect').textContent =
-      'Collecte : ' + (col.lignes ?? 0) + ' mesure(s) · ' +
-      (col.evenements_mouvement ?? 0) + ' événement(s) PIR' +
+      'Collecte : ' + (col.lignes ?? 0) + ' mesure(s)' +
       (ia.updated_at ? ' · MAJ ' + ia.updated_at : '');
   }
 

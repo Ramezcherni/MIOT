@@ -10,15 +10,14 @@
 //   publie  smartsense/device01/status      etat complet (retained + LWT offline)
 //
 // Scenarios :
-//   1. Smart lighting   : pot (telemetry.brightness) + dashboard -> LED verte PWM,
+//   1. Smart lighting   : potentiometre + dashboard + telecommande -> LED verte PWM,
 //                         LCD affiche luminosite + etat.
-//   2. Motion lighting  : PIR (telemetry.motion) allume la lampe, LCD motion + lampe.
-//   3. Automatic door   : PIR ouvre le servo, fermeture apres 5 s, LCD etat porte.
-//   4. Temperature      : BME280 + seuil -> buzzer + LED rouge + alerte,
+//   2. Volet            : telecommande ou dashboard commande le servo.
+//   3. Temperature      : BME280 + seuil -> buzzer + LED rouge + alerte,
 //                         LCD temperature + alerte.
-//   5. Combined control : dashboard + MQTT, LCD statut, status MQTT complet.
+//   4. Combined control : dashboard + MQTT, LCD statut, status MQTT complet.
 //
-// Mode auto : PIR allume la lampe et ouvre la porte. Mode manuel : les
+// Mode auto : la temperature peut ouvrir le servo. Mode manuel : les
 // actionneurs obeissent seulement aux commandes.
 // L'alerte temperature active toujours la LED rouge et le buzzer.
 
@@ -55,8 +54,8 @@ const int PIN_LED_RED   = 26;   // alerte
 const int PIN_I2C_SDA   = 21;
 const int PIN_I2C_SCL   = 22;
 
-const unsigned long DELAI_PORTE_MS = 5000;        // porte : fermeture apres 5 s sans mouvement
-const unsigned long DELAI_LUMIERE_MS = 5000;      // lampe : extinction apres 5 s sans mouvement
+const unsigned long DELAI_PORTE_MS = 5000;
+const unsigned long DELAI_LUMIERE_MS = 5000;
 const unsigned long TELEMETRIE_PERDUE_MS = 15000;
 const unsigned long STATUS_PERIODE_MS = 5000;
 const unsigned long LCD_PERIODE_MS = 3000;
@@ -74,7 +73,6 @@ float temperature = 0;
 float humidite = 0;
 float pression = 0;
 float seuil = 30.0f;
-bool mouvement = false;
 int luminositePot = 0;             // 0-100 % (potentiometre du Publisher)
 bool potInitialise = false;        // 1re valeur = calibration, pas un reglage
 bool fanAuto = false;              // ventilateur (servo) actif par temperature
@@ -91,11 +89,8 @@ int servoAngle = 0;                // porte : 0 = fermee, 90 = ouverte
 bool lampeAllumee = false;
 int luminosite = 0;                // 0-100 % appliquee a la LED verte
 int luminositeForcee = -1;         // >= 0 : valeur choisie via dashboard/MQTT
-bool lampeAuto = false;            // lampe allumee par le PIR
-bool porteAutoOuverte = false;     // porte ouverte par le PIR
-
-bool mouvementPrecedent = false;
-unsigned long finMouvementMs = 0;
+bool lampeAuto = false;
+bool porteAutoOuverte = false;
 
 bool alerteActivee = false;
 
@@ -209,7 +204,6 @@ void publierStatus() {
   doc["pot_brightness"] = luminositePot;
   bool buzzerLogique = alerteCourante() || (buzzerJusqu != 0 && millis() < buzzerJusqu);
   doc["buzzer"] = buzzerLogique;
-  doc["motion"] = mouvement;
   doc["alert"] = alerteActive.length() ? alerteActive.c_str() : nullptr;
   doc["threshold"] = seuil;
   doc["led"] = alerteCourante() ? "red" : "green";
@@ -242,9 +236,9 @@ void afficherLcd() {
   }
 
   if (pageLcd == 0) {
-    // Scenarios 1 et 2 : luminosite, etat de la lampe et mouvement.
+    // Scenario 1 : luminosite et etat de la lampe.
     snprintf(l0, sizeof(l0), "Light:%-3s %3d%%", lampeAllumee ? "ON" : "OFF", luminosite);
-    snprintf(l1, sizeof(l1), "Motion:%-3s", mouvement ? "YES" : "NO");
+    snprintf(l1, sizeof(l1), "Seuil:%4.1fC", seuil);
   } else if (pageLcd == 1) {
     // Scenario 3 : etat de la porte automatique.
     snprintf(l0, sizeof(l0), "Door: %s", servoAngle > 0 ? "OPEN" : "CLOSED");
@@ -261,8 +255,7 @@ void afficherLcd() {
     } else {
       snprintf(l0, sizeof(l0), "Status: OK");
     }
-    snprintf(l1, sizeof(l1), "M:%c L:%c D:%c A:%c",
-             mouvement ? 'Y' : 'N',
+    snprintf(l1, sizeof(l1), "L:%c D:%c A:%c",
              lampeAllumee ? 'Y' : 'N',
              servoAngle > 0 ? 'Y' : 'N',
              alerteCourante() ? 'Y' : 'N');
@@ -292,28 +285,6 @@ void appliquerAutomatismes(unsigned long maintenant) {
   if (sortie != buzzerEtat) {
     buzzerEtat = sortie;
     digitalWrite(PIN_BUZZER, buzzerEtat ? HIGH : LOW);
-  }
-
-  // Front du PIR (scenarios 2 et 3) : allume la lampe et ouvre la porte.
-  if (mouvement != mouvementPrecedent) {
-    mouvementPrecedent = mouvement;
-    if (mouvement) {
-      if (modeAuto) {
-        // Scenario 2 : le PIR allume la lampe (meme si elle etait deja allumee)
-        // et elle s'eteint 5 s apres la fin du mouvement.
-        if (!lampeAllumee) setLampe(true);
-        lampeAuto = true;
-        if (servoAngle < 90) {
-          setServo(90);
-          porteAutoOuverte = true;
-        }
-        montrerPage(0, 4000);
-      }
-      statusSale = true;
-    } else {
-      finMouvementMs = maintenant;
-      statusSale = true;
-    }
   }
 
   bool telemetriePerdue =
@@ -355,17 +326,6 @@ void appliquerAutomatismes(unsigned long maintenant) {
   }
 
 
-  // Lampe et porte : retour a l'etat repos apres le delai sans mouvement.
-  if (!mouvement) {
-    if (lampeAuto && lampeAllumee && maintenant - finMouvementMs >= DELAI_LUMIERE_MS) {
-      lampeAuto = false;
-      setLampe(false);
-    }
-    if (porteAutoOuverte && maintenant - finMouvementMs >= DELAI_PORTE_MS) {
-      porteAutoOuverte = false;
-      setServo(0);
-    }
-  }
 }
 
 // ------------------------------------------------------------------ MQTT
@@ -385,9 +345,6 @@ void onMessage(char* topic, byte* payload, unsigned int length) {
     pression = doc["pressure"] | 0.0f;
     float nouveauSeuil = doc["threshold"] | 30.0f;
     if (fabs(nouveauSeuil - seuil) > 0.01f) { seuil = nouveauSeuil; change = true; }
-
-    bool m = doc["motion"] | false;
-    if (m != mouvement) { mouvement = m; change = true; }
 
     int potB = doc["brightness"] | -1;
     bool potBouge = false;
@@ -485,13 +442,6 @@ void onMessage(char* topic, byte* payload, unsigned int length) {
     modeAuto = strcmp(m, "manual") != 0;
     lampeAuto = false;
     porteAutoOuverte = false;
-    if (modeAuto && mouvement) {
-      // Si du mouvement est deja detecte, applique l'automatisme tout de suite.
-      setLampe(true);
-      lampeAuto = true;
-      if (servoAngle < 90) setServo(90);
-      porteAutoOuverte = true;
-    }
     montrerPage(3, 4000);
     statusSale = true;
   } else if (!strcmp(action, "set_threshold")) {

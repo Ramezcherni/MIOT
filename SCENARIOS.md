@@ -5,7 +5,7 @@ which MQTT topics are used, and how to verify each scenario in Wokwi/dashboard.
 
 Hardware used (project brief):
 2 × ESP32, 1 × LCD1602 I2C, 1 × potentiometer, 1 × BME280, 1 × SG90 servo,
-2 × LEDs (green + red), 1 × PIR sensor, 1 × active buzzer. All board-to-board
+2 × LEDs (green + red), 1 × IR receiver, 1 × remote, 1 × active buzzer. All board-to-board
 communication passes through the local Mosquitto broker on the PC (`127.0.0.1:1883`).
 The Publisher and Subscriber have no direct link and never call each other over HTTP.
 
@@ -19,14 +19,14 @@ in **`thingsboard/README.md`**.
 
 | Board | Role | Components | Main work |
 | --- | --- | --- | --- |
-| **Publisher** (ESP32 #1) | Sensor node | BME280, PIR, potentiometer | Reads temperature/humidity/pressure, motion and light brightness knob; publishes `telemetry` every 2 s and immediately on motion/brightness change; publishes `alert` on state change; receives `set_threshold` commands and `ai` results. |
-| **Subscriber** (ESP32 #2) | Actuator + display node | LCD1602, green LED (PWM lamp), red LED (alarm), servo (door), buzzer | Shows 4 LCD pages; drives lamp, door, buzzer; applies PIR automation in auto mode; publishes full retained `status` with LWT offline. |
+| **Publisher** (ESP32 #1) | Sensor node | BME280, potentiometer, IR receiver | Reads temperature/humidity/pressure, the potentiometer and the remote; publishes `telemetry` every 2 s; publishes `alert` on state change; receives `set_threshold` commands and `ai` results. |
+| **Subscriber** (ESP32 #2) | Actuator + display node | LCD1602, green LED (PWM lamp), red LED (alarm), servo (vent), buzzer | Shows LCD pages; drives lamp, vent, buzzer; publishes full retained `status` with LWT offline. |
 
 PC-side services (all MQTT clients on the same local broker):
 
 | Service | Role |
 | --- | --- |
-| `server.py` + `templates/index.html` | Flask API/dashboard on port 5000; stores state and events; displays AI prediction, motion anomaly and recommendations; sends dashboard commands; optional Firebase event log. |
+| `server.py` + `templates/index.html` | Flask API/dashboard on port 5000; stores state and events; displays AI prediction and recommendations; sends dashboard commands; optional Firebase event log. |
 | `AI/service.py` | Collects real telemetry/status into CSV, computes fallback AI results, publishes full AI payload on `ai`, hot-reloads trained model. |
 | `AI/train.py` | Trains model v3 from collected history and writes report. |
 | `thingsboard/forwarder.py` | Optional bridge forwarding local telemetry/status/alert/AI data to ThingsBoard. |
@@ -37,11 +37,11 @@ PC-side services (all MQTT clients on the same local broker):
 
 | Topic | Publisher | Subscribers | Payload summary |
 | --- | --- | --- | --- |
-| `telemetry` | Publisher | Subscriber, server, AI service, ThingsBoard bridge | `temperature`, `humidity`, `pressure`, `motion`, `motion_count`, `pot`, `brightness` (pot 0–100 %), `threshold`, `alert`, `ai_activity`, `ai_anomaly` |
+| `telemetry` | Publisher | Subscriber, server, AI service, ThingsBoard bridge | `temperature`, `humidity`, `pressure`, `pot`, `brightness` (pot 0–100 %), `threshold`, `alert`, `ai_activity`, `ai_anomaly` |
 | `alert` | Publisher | server, ThingsBoard bridge | `high_temperature`, `ai_anomaly` or `cleared`, with `message`, `temperature`, `threshold`, `source` |
 | `command` | Dashboard/server or MQTT client | Subscriber and Publisher | `light`, `brightness`, `brightness_pot`, `servo`, `buzzer`, `mode`, `set_threshold` |
-| `status` | Subscriber (retained + LWT offline) | server, AI service, ThingsBoard bridge | `mode`, `servo`, `door`, `light`, `brightness`, `pot_brightness`, `buzzer`, `motion`, `alert`, `threshold`, `led`, `uptime` |
-| `ai` | AI service and server/dashboard simulation | Publisher, server, ThingsBoard bridge | `activity`, `anomaly`, `env_anomaly`, `temperature_prediction`, `motion_anomaly`, `recommendations`, `usage_stats`, `collecte`, `model`, `source`, `updated_at` |
+| `status` | Subscriber (retained + LWT offline) | server, AI service, ThingsBoard bridge | `mode`, `servo`, `door`, `light`, `brightness`, `pot_brightness`, `buzzer`, `alert`, `threshold`, `led`, `uptime` |
+| `ai` | AI service and server/dashboard simulation | Publisher, server, ThingsBoard bridge | `activity`, `anomaly`, `env_anomaly`, `temperature_prediction`, `recommendations`, `usage_stats`, `collecte`, `model`, `source`, `updated_at` |
 
 Check all topics live from the project root:
 
@@ -71,11 +71,11 @@ enables/disables local automation.
 
 ## 4. LCD pages (rotate every 3 s)
 
-1. **Lighting + motion:** `Light:ON  80%` / `Motion:YES`
-2. **Automatic door:** `Door: OPEN` / `Angle: 90 deg`
+1. **Lighting:** `Light:ON  80%` / `Seuil:30.0C`
+2. **Vent:** `Door: OPEN` / `Angle: 90 deg`
 3. **Temperature control:** `Temp: 28.5C` / `Alert: ON` (or `Alert: OFF`)
 4. **Combined status:** `Status: OK` (or `ALERT:HIGH TEMP` / `ALERT:AI ANOM`) /
-   `M:Y L:Y D:Y A:Y`
+   `L:Y D:Y A:Y`
 
 If no telemetry arrives for 15 s, the LCD shows `NO DATA` / `Wait Publisher`.
 An active alert also turns the red LED ON and plays the buzzer intermittently
@@ -90,8 +90,7 @@ An active alert also turns the red LED ON and plays the buzzer intermittently
 **Main functionality:** the potentiometer on the Publisher sets the lamp brightness
 from 0 to 100 %. The dashboard/server can also switch the green lamp LED ON/OFF and
 set brightness manually or return control to the potentiometer.
-**LCD:** page 1 shows `Light:ON/OFF` and the brightness percentage; page 1 also
-shows motion.
+**LCD:** page 1 shows `Light:ON/OFF` and the brightness percentage.
 
 **Workflow:**
 
@@ -113,52 +112,47 @@ dashboard.
 
 ---
 
-### Scenario 2 — Motion lighting (PIR controls LED)
+### Scenario 2 — Remote lighting
 
-**Main functionality:** PIR motion switches the lamp ON at the potentiometer
-brightness; the lamp switches OFF 5 s after motion ends.
-**LCD:** page 1 shows `Motion:YES/NO` and `Light:ON/OFF xx%`; page 4 shows
-`M:Y/N L:Y/N`.
+**Main functionality:** the IR remote or the dashboard switches the green lamp
+ON or OFF.
+**LCD:** page 1 shows `Light:ON/OFF` and the brightness percentage.
 
 **Workflow:**
 
-1. The Publisher reads the PIR (D32) and publishes `motion` in `telemetry`
-   immediately on change.
-2. In **auto** mode, the Subscriber sees motion start and turns the green lamp ON
-   using the current brightness (`lightAuto`).
-3. When motion ends, the Subscriber waits 5 s (`DELAI_LUMIERE_MS`), then turns the
-   lamp OFF unless a manual command changed it.
-4. Motion events are visible on the dashboard KPI/chart and collected by the AI
-   service for anomaly detection.
-5. `status` is published with `light`, `brightness` and `motion`.
+1. The Publisher reads the IR receiver on D27 and publishes the matching command.
+2. The Subscriber turns the green lamp ON or OFF.
+3. The dashboard **Allumer / Éteindre** buttons send the same `light` command.
+4. `status` is published with `light` and `brightness`.
 
-**Topics:** `telemetry` (motion/brightness), `status`.
-**Acceptance:** click the PIR in Wokwi and press **Simulate Motion** → green LED
-lights up, LCD shows `Motion:YES` / `Light:ON`; after 5 s without motion LED goes
-OFF and LCD shows `Motion:NO` / `Light:OFF`.
+**Topics:** `command` (`light`), `status`.
+**Acceptance:** press the remote lamp key or click Allumer → green LED lights and
+LCD shows `Light:ON`.
 
 ---
 
-### Scenario 3 — Automatic door (PIR controls servo)
+### Scenario 3 — Vent servo
 
-**Main functionality:** PIR motion opens the door (servo to 90°). The door closes
-automatically 5 s after motion ends.
-**LCD:** page 2 shows `Door: OPEN/CLOSED` and servo angle; page 4 shows `D:Y/N`.
+**Main functionality:** key 1 turns the clim ON and sets the servo to 30°.
+After that, turning the potentiometer moves the servo by the same movement.
+Key 2 turns the clim OFF and returns the servo to 0°.
+**LCD:** shows the clim state and the servo angle.
 
 **Workflow:**
 
-1. In **auto** mode, motion start from `telemetry` moves the servo (D14) to 90° and
-   sets `porteAutoOuverte`.
-2. When motion ends, the Subscriber waits 5 s (`DELAI_PORTE_MS`) then returns the
-   servo to 0°.
-3. Manual mode / dashboard commands: `{"action":"servo","angle":90}` (or
-   **Ouvrir / Fermer** buttons) move the door directly.
-4. The Subscriber publishes `status` with `servo` and `door` (`OPEN`/`CLOSED`).
-5. If telemetry is lost for 15 s, auto mode closes the door for safety.
+1. The yellow servo wire is on D14 of the receiver board.
+2. Key 1 starts the scenario and places the vent at 30°.
+3. The Publisher reads the potentiometer on D34 and sends its position.
+4. The Subscriber moves the servo to follow that position.
+5. Key 2 stops the clim and closes the vent at 0°.
 
-**Topics:** `telemetry`, `command`, `status`.
-**Acceptance:** simulate motion → servo moves to 90° and LCD shows `Door: OPEN`;
-after 5 s it returns to 0° and LCD shows `Door: CLOSED`.
+**Topics:** `command` (`servo`), `status`.
+**Acceptance:** press key 1 → servo goes to 30°; turn the potentiometer → servo
+follows; press key 2 → servo returns to 0°.
+
+The real two-board mockup uses this clim scenario in `test_emetteur` and
+`test_cablage`. The MQTT Subscriber also accepts `servo` commands from the
+dashboard.
 
 ---
 
@@ -199,14 +193,14 @@ everything returns to normal. Change threshold from dashboard to test
 
 **Main functionality:** the web dashboard (Flask server on PC) subscribes/publishes
 all MQTT topics and monitors everything; LCD shows the combined status.
-**LCD:** page 4 shows `Status: OK` or active alert plus `M / L / D / A` summary
-(motion, light, door, alert).
+**LCD:** page 4 shows `Status: OK` or active alert plus `L / D / A` summary
+(light, door, alert).
 
 **Workflow:**
 
 1. Start Mosquitto + `python server.py` + `python AI\service.py` + the two Wokwi
    simulations (or use `run.cmd`).
-2. Dashboard shows live temperature/humidity/pressure, motion, light brightness/state,
+2. Dashboard shows live temperature/humidity/pressure, light brightness/state,
    device online status, alerts, charts, AI panel and event log.
 3. Dashboard controls send MQTT `command` messages for mode, light ON/OFF, brightness,
    brightness source (pot), door/servo angle, buzzer and threshold.
@@ -220,8 +214,8 @@ all MQTT topics and monitors everything; LCD shows the combined status.
 
 **Topics:** all topics in `smartsense/device01/#`.
 **Acceptance:** open `http://localhost:5000`, see live values and controls; toggle
-light/door/threshold and observe LCD + status update; simulate motion and
-temperature alert and observe dashboard alert/KPI/log.
+light/door/threshold and observe LCD + status update; raise temperature above the
+threshold and observe dashboard alert/KPI/log.
 
 ---
 
@@ -232,11 +226,9 @@ temperature alert and observe dashboard alert/KPI/log.
 Normal automation must run first so the AI service can collect real data. On first
 start, `AI/service.py` works in **collect mode**:
 
-- It creates and appends `AI/donnees_historiques.csv` (one row per telemetry) and
-  `AI/evenements_mouvement.csv` (one row per PIR event).
+- It creates and appends `AI/donnees_historiques.csv` (one row per telemetry).
 - It publishes **fallback** AI results on `smartsense/device01/ai` using a linear
-  temperature trend, a default night/day motion rule and live recommendation
-  statistics.
+  temperature trend and live recommendation statistics.
 - After enough data is collected, run from project root:
 
 ```bash
@@ -252,10 +244,9 @@ python AI\train.py
 - The dashboard panel header shows `Mode collecte (règles de secours)` before
   training and `Modèle IA actif · <source>` after.
 
-Recommended collection: let the normal scenarios run (temperature crossings, PIR
-events across different hours) for at least several minutes. Real-only training
-requires 120+ usable temperature rows with at least 5 positive and 5 negative
-examples, and 20+ PIR events for the motion baseline.
+Recommended collection: let the normal scenarios run (temperature crossings,
+lamp/door usage) for at least several minutes. Real-only training requires 120+
+usable temperature rows with at least 5 positive and 5 negative examples.
 
 ---
 
@@ -273,14 +264,13 @@ seuil)**; `ai` topic field `temperature_prediction`; ThingsBoard keys
 **Workflow:**
 
 1. The AI service receives Publisher telemetry and stores each row with temperature,
-   humidity, pressure, threshold, motion, brightness, hour, weekday and latest
+   humidity, pressure, threshold, brightness, hour, weekday and latest
    Subscriber status (mode, light, door...).
 2. In fallback mode (no v3 model), it estimates trend per minute from the last
    window and computes a probability of exceeding the threshold within the horizon.
-3. In model mode, a RandomForest classifier trained by `AI/train.py` uses 14
-   features: current temperature, humidity, pressure, threshold, margin
-   (`threshold - temperature`), deltas at 1/5/15 rows, trend per minute, rolling
-   mean/std over 15 rows, hour, motion and brightness.
+3. In model mode, a RandomForest classifier trained by `AI/train.py` uses
+   temperature, humidity, pressure, threshold, margin, recent deltas, trend,
+   rolling mean/std, hour and brightness.
 4. The dashboard shows `Dépassement prévu` or `Pas de dépassement` with probability,
    predicted temperature vs threshold, horizon and mode (`modèle IA` or `règle de
    secours`).
@@ -298,48 +288,28 @@ data, card mentions `modèle IA` and prediction mode is `modele`.
 
 ---
 
-### Scenario 7 — AI motion anomaly detection
+### Scenario 7 — AI temperature supervision
 
-**Main functionality:** detect unusual PIR motion patterns compared with learned
-history and time of day (abnormal hour or abnormal burst).
-**Where to see it:** dashboard AI card **2. Anomalie de mouvement (PIR / heure)**;
-`ai` topic field `motion_anomaly`; global `anomaly` → Publisher `ai_anomaly` alert →
-Subscriber red LED + buzzer + LCD page 3 `ALERT:AI ANOM`; ThingsBoard keys
-`ai_motion_anomaly`, `ai_motion_score`, `ai_motion_reason`,
-`ai_motion_events_per_min`, `ai_motion_burst_limit`, `ai_motion_events_total`.
+**Main functionality:** the AI supervision uses temperature history and the current
+threshold. The dashboard shows the predicted temperature trend.
+**Where to see it:** dashboard AI card **2. Tendance température**;
+`ai` topic field `temperature_prediction`; global `anomaly` → Publisher `ai_anomaly`
+alert → Subscriber red LED + buzzer + LCD page 3 `ALERT:AI ANOM`.
 
 **Workflow:**
 
-1. The AI service records each PIR ON→OFF event (timestamp, hour, weekday, duration,
-   temperature, threshold) in `AI/evenements_mouvement.csv` and keeps recent events
-   in memory.
-2. Before training: fallback heuristic considers motion unusual if current hour is
-   in `23–06` or if more than 3 events occur within 60 s.
-3. After training: `train.py` builds a 24-hour baseline (events per hour, active
-   hours, events-per-minute statistics, 95th percentile duration, burst limit) from
-   the collected events (or synthetic warm-up if < 20 events).
-4. On a PIR rising edge, the service checks current hour against the baseline and
-   recent event count against the burst limit; if abnormal, it sets
-   `motion_anomaly.detected = true` and `anomaly = true` for 15 s
-   (`AI_MOTION_ANOMALY_HOLD_S`).
-5. The Publisher receives the full AI payload, reads `activity`/`anomaly`, includes
+1. The AI service stores each temperature reading with the current threshold.
+2. It estimates whether the temperature is rising toward the threshold.
+3. The dashboard card shows current temperature, predicted temperature, trend and
+   whether a threshold exceedance is expected.
+4. The Publisher receives the full AI payload, reads `activity`/`anomaly`, includes
    `ai_anomaly` in telemetry, and publishes an `ai_anomaly` alert on change.
-6. Dashboard card shows hour, events/min, burst limit, historical events at that
-   hour, reason (`horaire_inhabituel`, `rafale_inhabituelle`, or `normal`), last
-   detection time and whether model or fallback is used.
-7. For a better hourly baseline, collect PIR events across multiple hours/days; a
-   short collection window covers only the hours seen during that window.
+5. Hardware temperature alert (`high_temperature`) remains the actuator rule.
 
 **Topics:** `telemetry`, `ai`, `alert`, `status`.
-**Acceptance:** in fallback mode, simulate motion at night (or 4+ quick PIR
-activations within 60 s) → dashboard shows `Mouvement inhabituel`, Publisher alert
-becomes `ai_anomaly`, red LED ON and buzzer beeps, LCD shows AI alert. After
-training, normal daytime motion should be `Mouvement normal`, while unusual hour or
-burst still alarms.
-
-**Note:** the AI is not a person detector; PIR reports motion, not occupancy or
-identity. Legitimate motion at an hour with no training history may be flagged until
-more data is collected.
+**Acceptance:** raise the BME280 temperature toward the threshold → dashboard card
+shows the predicted trend; if the AI reports an environmental anomaly, Publisher
+alert becomes `ai_anomaly`, red LED ON and buzzer beeps.
 
 ---
 
@@ -359,9 +329,8 @@ priority-coloured items and **Appliquer** button; `ai` topic `recommendations` a
 2. Rules include:
    - fewer than 20 rows → `Collecte en cours` info;
    - manual mode used most of the time → suggest switching to `auto`;
-   - lamp ON without motion ≥ 35 % of ON time → suggest shorter delay / auto mode;
    - average ON brightness > 78 % → suggest a lower brightness step;
-   - door open without motion ≥ 30 % of open time → check manual mode/auto close;
+   - door left open for a long time → check manual mode;
    - frequent threshold exceedance ≥ 12 % of readings → suggest lowering threshold;
    - temperature always far below threshold → suggest a higher threshold.
 3. Recommendations carry `priorite` (1 = important, 2 = warning, 3 = info),
@@ -370,13 +339,13 @@ priority-coloured items and **Appliquer** button; `ai` topic `recommendations` a
 4. If a recommendation has a `commande`, the dashboard shows **Appliquer**. Clicking
    sends it to `POST /api/commande`, which publishes it on `command` to the
    Subscriber/Publisher. AI never applies a command by itself.
-5. Usage statistics (`usage_stats`) include measurements, auto mode %, lamp without
-   motion %, average brightness, door without motion %, temperature min/avg/max,
-   median threshold and exceedance %.
+5. Usage statistics (`usage_stats`) include measurements, auto mode %, average
+   brightness, door open %, temperature min/avg/max, median threshold and
+   exceedance %.
 
 **Topics:** `telemetry`, `status`, `ai`, `command` (when user clicks Apply).
 **Acceptance:** after some usage rows, the dashboard list shows relevant suggestions
-(e.g. leave lamp ON manually without motion → lighting suggestion) and **Appliquer**
+(e.g. leave the lamp at high brightness → lighting suggestion) and **Appliquer**
 changes the corresponding setting; before 20 rows, it shows `Collecte en cours`.
 
 ---
@@ -405,7 +374,7 @@ console logs.
    `v1/devices/me/attributes`.
 4. In ThingsBoard, create widgets using the keys listed in `thingsboard/README.md`
    (Publisher: temperature/humidity/pressure, `ai_temp_exceeds` /
-   `ai_temp_probability`, `ai_motion_anomaly`, `ai_recommendation_1`; Subscriber:
+   `ai_temp_probability`, `ai_recommendation_1`; Subscriber:
    light/door/servo/mode/buzzer/online status).
 5. If ThingsBoard is temporarily unavailable, the forwarder keeps the latest mapped
    message per topic and device and republishes it after reconnection.
@@ -413,9 +382,9 @@ console logs.
 **Topics:** local `smartsense/device01/#` → ThingsBoard `v1/devices/me/telemetry` and
 `v1/devices/me/attributes`.
 **Acceptance:** forwarder logs both local broker connection and ThingsBoard
-connection; ThingsBoard device Latest telemetry shows temperature/motion/status keys
+connection; ThingsBoard device Latest telemetry shows temperature/status keys
 and AI keys (`ai_temp_exceeds`, `ai_temp_probability`, `ai_temp_predicted`,
-`ai_motion_anomaly`, `ai_recommendation_count`, ...).
+`ai_recommendation_count`, ...).
 
 ---
 
@@ -424,12 +393,12 @@ and AI keys (`ai_temp_exceeds`, `ai_temp_probability`, `ai_temp_predicted`,
 | # | Scenario | Main functionality | Output |
 | --- | --- | --- | --- |
 | 1 | Smart lighting | Potentiometer + dashboard → green LED PWM (D25) | LCD page 1: brightness + state |
-| 2 | Motion lighting | PIR → LED ON/OFF (5 s hold) | LCD page 1: motion + light state |
-| 3 | Automatic door | PIR → servo 90° / 0° (5 s hold) | LCD page 2: door state + angle |
+| 2 | Remote lighting | Remote or dashboard → LED ON/OFF | LCD page 1: light state |
+| 3 | Vent | Key 1 → servo 30°; potentiometer then moves the servo | LCD: servo angle |
 | 4 | Temperature control | BME280 + threshold → red LED + buzzer alert | LCD page 3: temperature + alert; buzzer intermittent |
 | 5 | Combined control | Dashboard + MQTT + status feedback | LCD page 4: status; dashboard monitors everything |
 | 6 | AI temperature prediction | Predict threshold exceedance within 60 s | Dashboard AI card 1, `temperature_prediction`, ThingsBoard AI keys |
-| 7 | AI motion anomaly | Unusual PIR hour/burst from history | Dashboard AI card 2, `motion_anomaly`, `ai_anomaly` alert (red LED/buzzer/LCD) |
+| 7 | AI temperature | Temperature history and threshold prediction | Dashboard AI card, `temperature_prediction` |
 | 8 | AI automation recommendations | Usage analysis + optional one-click apply | Dashboard AI card 3, `recommendations`, `command` when applied |
 | 9 | ThingsBoard dashboard | Forward local MQTT + AI to ThingsBoard | ThingsBoard device telemetry/widgets |
 
@@ -443,13 +412,12 @@ and AI keys (`ai_temp_exceeds`, `ai_temp_probability`, `ai_temp_predicted`,
 3. Open <http://localhost:5000> and check:
    - MQTT connected, Publisher/Subscriber active;
    - live sensors and controls work (scenarios 1–5);
-   - AI panel shows prediction, motion status and recommendations (`Collecte en
+   - AI panel shows prediction and recommendations (`Collecte en
      cours` at first, then real recommendations).
 4. Wait a few minutes while normal automation runs; verify CSV files grow in `AI/`.
 5. Run `python AI\train.py`; wait for AI service log `[IA] modele charge`; refresh/
    watch dashboard: panel header switches to `Modèle IA actif`.
-6. Simulate an unusual PIR pattern (night hour or 4+ quick motions) → AI alert
-   appears on dashboard, Publisher alert `ai_anomaly`, red LED/buzzer/LCD.
+6. Raise temperature above the threshold → red LED/buzzer/LCD alert.
 7. (Optional) Configure ThingsBoard token, start forwarder, verify keys in ThingsBoard.
 
 For all common failures (broker, Wokwi, LCD, MQTT, AI, ThingsBoard, Firebase), see

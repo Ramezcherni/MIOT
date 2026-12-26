@@ -5,15 +5,13 @@ Pipeline :
   1. Temperature : classe si la temperature depassera le seuil dans l'horizon
      (60 s par defaut) a partir des lectures BME280 (temperature, humidite,
      pression, tendance, seuil, heure...).
-  2. Mouvement : construit un profil horaire des evenements PIR et un seuil de
-     rafale a partir de l'historique.
-  3. Recommandations : pas de modele lourd, les statistiques d'usage sont
+  2. Recommandations : pas de modele lourd, les statistiques d'usage sont
      calculees en temps reel par le service (recommandations.py).
-  4. Activite / anomalie environnementale : classifieur et IsolationForest
+  3. Activite / anomalie environnementale : classifieur et IsolationForest
      conserves pour l'ancien panneau IA.
 
-Les donnees reelles viennent de AI/donnees_historiques.csv et
-AI/evenements_mouvement.csv (collectees par AI/service.py). Si elles sont
+Les donnees reelles viennent de AI/donnees_historiques.csv
+(collectees par AI/service.py). Si elles sont
 insuffisantes, des donnees synthetiques d'amorcage sont utilisees et le
 rapport l'indique clairement.
 

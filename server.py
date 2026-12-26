@@ -388,7 +388,7 @@ def nombre(valeur, defaut=None):
 def fusionner_ai(existant, data):
     """Met a jour l'etat IA detaille sans effacer les champs absents.
 
-    Le topic ai peut venir du service IA complet (prediction, mouvement,
+    Le topic ai peut venir du service IA complet (prediction,
     recommandations) ou d'un petit message simule depuis le dashboard.
     """
     ia = dict(existant or {})
@@ -482,7 +482,6 @@ def on_message(client, userdata, msg):
                     "pressure": nombre(data.get("pressure"), 0.0),
                     "threshold": nombre(data.get("threshold"), 0.0),
                     "brightness": nombre(data.get("brightness"), 0.0),
-                    "motion": bool(data.get("motion", False)),
                     "activity": str(data.get("ai_activity") or "inconnue"),
                     "anomaly": bool(data.get("ai_anomaly", False)),
                 }
@@ -541,16 +540,14 @@ def on_message(client, userdata, msg):
             compteurs["ai"] += 1
             ia = dict(etat["ai"])
         pred = ia.get("temperature_prediction") or {}
-        mouv = ia.get("motion_anomaly") or {}
         journaliser(
             "ai",
             "IA : activite={} anomalie={} | depassement={} ({:.0f}%) | "
-            "mouvement_anormal={} | {} recommandation(s)".format(
+            "{} recommandation(s)".format(
                 ia.get("activity", "inconnue"),
                 "oui" if ia.get("anomaly") else "non",
                 "oui" if pred.get("exceeds_threshold") else "non",
                 100.0 * nombre(pred.get("probability"), 0.0),
-                "oui" if mouv.get("detected") else "non",
                 len(ia.get("recommendations") or []),
             ),
             data,

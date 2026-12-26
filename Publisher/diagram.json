@@ -11,7 +11,6 @@
       "left": -230,
       "attrs": {}
     },
-    { "type": "wokwi-pir-motion-sensor", "id": "pir", "top": 140, "left": -300, "attrs": { "delayTime": "5" } },
     { "type": "wokwi-potentiometer", "id": "pot", "top": 140, "left": -100, "attrs": { "value": "532" } },
     { "type": "wokwi-ir-receiver", "id": "ir", "top": 60, "left": 220, "attrs": {} },
     { "type": "wokwi-ir-remote", "id": "remote", "top": 200, "left": 220, "attrs": {} }
@@ -25,17 +24,13 @@
     [ "bme:SDA", "esp:D21", "blue", [] ],
     [ "bme:SCL", "esp:D22", "purple", [] ],
 
-    [ "pir:VCC", "esp:VIN", "red", [] ],
-    [ "pir:GND", "esp:GND.2", "black", [] ],
-    [ "pir:OUT", "esp:D32", "orange", [] ],
-
     [ "pot:VCC", "esp:3V3", "red", [] ],
     [ "pot:GND", "esp:GND.1", "black", [] ],
     [ "pot:SIG", "esp:D34", "orange", [] ],
 
     [ "ir:VCC", "esp:3V3", "red", [] ],
     [ "ir:GND", "esp:GND.2", "black", [] ],
-    [ "ir:DAT", "esp:D33", "orange", [] ]
+    [ "ir:DAT", "esp:D27", "orange", [] ]
   ],
   "dependencies": {}
 }

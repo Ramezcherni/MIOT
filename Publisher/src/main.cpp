@@ -1,6 +1,6 @@
 // SmartSense AI — Publisher (noeud capteurs, ESP32, PlatformIO + Wokwi)
 //
-// Capteurs  : BME280 (I2C 0x77 puce custom Wokwi, 0x76 module reel), PIR, potentiometre
+// Capteurs  : BME280 (I2C 0x77 puce custom Wokwi, 0x76 module reel), potentiometre
 //
 // Flux MQTT (Mosquitto local sur le PC, via la passerelle Wokwi) :
 //   publie  smartsense/device01/telemetry   toutes les 2 s (+ immediat sur changement)
@@ -10,10 +10,9 @@
 //
 // Scenarios :
 //   1. Smart lighting   : le potentiometre (D34) regle la luminosite 0-100 %.
-//   2. Motion lighting  : le PIR (D32) est envoye au Subscriber via telemetry.
-//   3. Automatic door   : le PIR est envoye au Subscriber via telemetry.
-//   4. Temperature      : BME280 + seuil reglable -> alerte high_temperature.
-//   5. Combined control : tous les etats passent par MQTT (dashboard + serveur).
+//   2. Volet            : la telecommande ou le dashboard commande le servo.
+//   3. Temperature      : BME280 + seuil reglable -> alerte high_temperature.
+//   4. Combined control : tous les etats passent par MQTT (dashboard + serveur).
 
 #include <WiFi.h>
 #include <PubSubClient.h>
@@ -42,9 +41,8 @@ const char* TOPIC_AI        = "smartsense/device01/ai";
 // ------------------------------------------------------------------ Broches
 const int PIN_I2C_SDA = 21;
 const int PIN_I2C_SCL = 22;
-const int PIN_PIR     = 32;
-const int PIN_POT     = 34;   // regle le seuil de temperature (15-40 C)
-const int PIN_IR      = 33;   // recepteur IR (commandes telecommande)
+const int PIN_POT     = 34;   // luminosite 0-100 %
+const int PIN_IR      = 27;   // recepteur IR (commandes telecommande)
 
 const float SEUIL_TEMP_MIN = 15.0f;
 const float SEUIL_TEMP_MAX = 40.0f;
@@ -63,12 +61,10 @@ float humidite = NAN;
 float pression = NAN;
 
 int potBrut = 0;
+int luminositePot = 0;
+int derniereLuminositeEnvoyee = -1;
 float seuil = SEUIL_TEMP_DEFAUT;
 float dernierSeuilEnvoye = -1.0f;
-
-bool mouvement = false;
-bool dernierMouvementEtat = false;
-unsigned long compteurMouvements = 0;
 
 String aiActivite = "inconnue";
 bool aiAnomalie = false;
@@ -120,10 +116,7 @@ void lireCapteurs() {
 
 void lirePotentiometre() {
   potBrut = analogRead(PIN_POT);
-  // Le potentiometre regle le seuil de temperature (15-40 C).
-  float valeur = SEUIL_TEMP_MIN + (potBrut / 4095.0f) * (SEUIL_TEMP_MAX - SEUIL_TEMP_MIN);
-  valeur = constrain(valeur, SEUIL_TEMP_MIN, SEUIL_TEMP_MAX);
-  seuil = round(valeur * 2.0f) / 2.0f;   // pas de 0,5 C
+  luminositePot = constrain((int)round(potBrut * 100.0f / 4095.0f), 0, 100);
 }
 
 void publierCommandeLampe(bool on);
@@ -282,10 +275,8 @@ void publierTelemetry() {
   doc["temperature"] = round(temperature * 10.0f) / 10.0f;
   doc["humidity"] = round(humidite * 10.0f) / 10.0f;
   doc["pressure"] = round(pression * 10.0f) / 10.0f;
-  doc["motion"] = mouvement;
-  doc["motion_count"] = compteurMouvements;
   doc["pot"] = potBrut;
-  doc["brightness"] = 100;                    // lampe PWM par defaut
+  doc["brightness"] = luminositePot;
   doc["threshold"] = seuil;
   doc["alert"] = alerteActive.length() ? alerteActive.c_str() : nullptr;
   doc["ai_activity"] = aiActivite;
@@ -302,7 +293,6 @@ void setup() {
   Serial.begin(115200);
   delay(200);
 
-  pinMode(PIN_PIR, INPUT);
   pinMode(PIN_POT, INPUT);
   pinMode(PIN_IR, INPUT);
 
@@ -326,8 +316,7 @@ void setup() {
 
   mqtt.setServer(MQTT_HOST, MQTT_PORT);
   mqtt.setCallback(onMessage);
-  // Le topic ai contient aussi la prediction, l'anomalie de mouvement et les
-  // recommandations (payload plus grand que l'ancien message activite/anomalie).
+  // Le topic ai contient aussi la prediction et les recommandations.
   mqtt.setBufferSize(4096);
   mqtt.setKeepAlive(30);
 
@@ -355,47 +344,31 @@ void loop() {
     dernierSeuilEnvoye = seuil;
   }
 
-  // Capteurs + potentiometre + LDR : toutes les secondes
+  // Capteurs + potentiometre : toutes les secondes
   if (maintenant - dernierCapteur >= 1000) {
     dernierCapteur = maintenant;
     lireCapteurs();
     lirePotentiometre();
     majAlertes();
-    // Publication immediate si le seuil a change.
-    if (mqtt.connected() && seuil != dernierSeuilEnvoye) {
+    // Publication immediate si le seuil ou le potentiometre a change.
+    if (mqtt.connected() &&
+        (seuil != dernierSeuilEnvoye || luminositePot != derniereLuminositeEnvoyee)) {
       publierTelemetry();
       dernierTelemetry = maintenant;
       dernierSeuilEnvoye = seuil;
+      derniereLuminositeEnvoyee = luminositePot;
     }
   }
 
   // IR : traitement des codes telecommande.
   gererIr();
 
-  // PIR : detection de mouvement (scenarios 2 et 3)
-  bool pir = digitalRead(PIN_PIR) == HIGH;
-  if (pir != dernierMouvementEtat) {
-    dernierMouvementEtat = pir;
-    mouvement = pir;
-    if (pir) {
-      compteurMouvements++;
-      Serial.println("Mouvement detecte");
-    } else {
-      Serial.println("Mouvement termine");
-    }
-    // Publication immediate pour une reaction rapide du Subscriber.
-    if (mqtt.connected()) {
-      publierTelemetry();
-      dernierTelemetry = maintenant;
-      dernierSeuilEnvoye = seuil;
-    }
-  }
-
   // Telemetrie : toutes les 2 s
   if (maintenant - dernierTelemetry >= 2000) {
     dernierTelemetry = maintenant;
     publierTelemetry();
     dernierSeuilEnvoye = seuil;
+    derniereLuminositeEnvoyee = luminositePot;
   }
 
   delay(10);

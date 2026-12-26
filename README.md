@@ -17,7 +17,7 @@ Local system with ESP32 firmware, MQTT broker, Flask backend, web dashboard and 
 Two ESP32 boards (simulated in Wokwi) talk only through a local Mosquitto MQTT
 broker on the PC.
 
-- Publisher: BME280 (temp/humidity/pressure), PIR motion, potentiometer (lamp brightness).
+- Publisher: BME280 (temp/humidity/pressure), potentiometer, IR remote.
 - Subscriber: LCD1602, green PWM lamp LED, red alert LED, servo door, buzzer.
 
 Around the MQTT backbone: Flask server + web dashboard, AI service (collect →
@@ -60,7 +60,7 @@ MQTT clients:
 
 See `PINS.txt` for full wiring.
 
-Publisher: BME280 SDA D21 / SCL D22; PIR D32; potentiometer D34 (threshold, ADC input only); IR receiver D33; (no LDR).
+Publisher: BME280 SDA D21 / SCL D22; potentiometer D34; IR receiver D27.
 Subscriber: servo D14; buzzer D13; green LED (PWM) D25; red LED D26; LCD SDA D21 / SCL D22.
 
 ## Repository layout
@@ -143,12 +143,12 @@ The AI service hot-reloads the new model automatically. See section on AI workfl
 | # | Scenario | Behaviour |
 |---|---|---|
 | 1 | Smart lighting | Pot sets brightness 0–100%; dashboard can override or return to pot |
-| 2 | Motion lighting | PIR turns lamp ON at pot brightness; OFF 5 s after motion ends |
-| 3 | Automatic door | PIR opens servo 90°; closes 5 s after motion ends |
+| 2 | Remote lighting | The remote or dashboard turns the lamp ON/OFF |
+| 3 | Vent / servo | Key 1 starts the clim and sets the servo to 30°; the potentiometer then moves the servo |
 | 4 | Temperature control | BME280 + threshold → red LED + intermittent buzzer + alert |
 | 5 | Combined control | Dashboard + MQTT commands, full status, charts, event log |
 | 6 | AI temperature prediction | Predicts threshold exceedance within 60 s |
-| 7 | AI motion anomaly | Flags unusual PIR time-of-day or bursts; raises ai_anomaly alert |
+| 7 | AI temperature trend | Uses temperature history and threshold context |
 | 8 | AI recommendations | Usage analysis + suggested settings; Apply button in dashboard |
 | 9 | ThingsBoard second dashboard | Forwards local data + AI results to ThingsBoard |
 
@@ -156,21 +156,19 @@ Full details: `SCENARIOS.md`.
 
 ## AI workflow: collect first, train later
 
-The AI service runs continuously and collects data into `AI/donnees_historiques.csv`
-and `AI/evenements_mouvement.csv`. With no model, it uses fallback rules. After
-`python AI\train.py`, a model bundle `AI/modele_ia.joblib` is created and the
-service reloads it automatically.
+The AI service runs continuously and collects data into `AI/donnees_historiques.csv`.
+With no model, it uses fallback rules. After `python AI\train.py`, a model bundle
+`AI/modele_ia.joblib` is created and the service reloads it automatically.
 
 Capabilities:
 
 1. Temperature prediction — exceeds threshold within 60 s (fallback linear trend,
    then RandomForest).
-2. Motion anomaly — unusual PIR hour/burst (heuristic, then learned baseline).
+2. Temperature supervision — trend and threshold context from collected history.
 3. Automation recommendations — usage patterns, suggested commands.
 
 Training thresholds: temperature needs ≥120 usable rows with ≥5 positive and ≥5
-negative examples; motion needs ≥20 PIR events. Otherwise synthetic warm-up data is
-mixed in and the report says so.
+negative examples. Otherwise synthetic warm-up data is mixed in and the report says so.
 
 Model version: 3. Reset data by renaming (not deleting) the CSV/model files and
 restarting the service.
@@ -181,11 +179,11 @@ Prefix: `smartsense/device01/`.
 
 | Topic | Direction | Payload summary |
 |---|---|---|
-| `telemetry` | Publisher → all | device, node, uptime, temperature, humidity, pressure, motion, motion_count, pot, brightness, threshold, alert, ai_activity, ai_anomaly |
-| `status` | Subscriber → server/AI/TB (retained + LWT) | device, node, status, mode, servo, door, light, brightness, pot_brightness, buzzer, motion, alert, threshold, led, uptime |
+| `telemetry` | Publisher → all | device, node, uptime, temperature, humidity, pressure, pot, brightness, threshold, alert, ai_activity, ai_anomaly |
+| `status` | Subscriber → server/AI/TB (retained + LWT) | device, node, status, mode, servo, door, light, brightness, pot_brightness, buzzer, alert, threshold, led, uptime |
 | `alert` | Publisher → server/TB | device, alert, message, temperature, threshold, source |
 | `command` | server/MQTT → Subscriber (and Publisher) | action payloads (see Commands) |
-| `ai` | AI service → Publisher/server/TB | activity, anomaly, env_anomaly, temperature_prediction, motion_anomaly, recommendations, usage_stats, collecte, model, source, updated_at |
+| `ai` | AI service → Publisher/server/TB | activity, anomaly, env_anomaly, temperature_prediction, recommendations, usage_stats, collecte, model, source, updated_at |
 
 ## Commands
 
@@ -207,8 +205,7 @@ Server (`server.py`): `MQTT_HOST` (127.0.0.1), `MQTT_PORT` (1883), `HTTP_PORT`
 (5000), `DEVICE_ID` (device01), `FIREBASE_CLE`, `FIREBASE_URL`, `FIREBASE_PATH`.
 
 AI (`AI/config.py`): `SMARTSENSE_AI_DATA_DIR`, `MQTT_HOST`, `MQTT_PORT`, `DEVICE_ID`,
-`AI_HORIZON_TEMPERATURE_S` (60), `AI_MOTION_BURST_WINDOW_S` (60),
-`AI_MOTION_ANOMALY_HOLD_S` (15), `AI_RECOMMANDATIONS_PERIODE_S` (5),
+`AI_HORIZON_TEMPERATURE_S` (60), `AI_RECOMMANDATIONS_PERIODE_S` (5),
 `AI_PUBLISH_PERIODE_S` (5). Constants: `FENETRE_MEMOIRE=1200`, `AI_VERSION=3`.
 
 ThingsBoard (`thingsboard/forwarder.py`): `THINGSBOARD_HOST` (mqtt.eu.thingsboard.cloud),
