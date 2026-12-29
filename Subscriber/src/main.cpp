@@ -10,16 +10,10 @@
 //   publie  smartsense/device01/status      etat complet (retained + LWT offline)
 //
 // Scenarios :
-//   1. Smart lighting   : potentiometre + dashboard + telecommande -> LED verte PWM,
-//                         LCD affiche luminosite + etat.
-//   2. Volet            : telecommande ou dashboard commande le servo.
-//   3. Temperature      : BME280 + seuil -> buzzer + LED rouge + alerte,
-//                         LCD temperature + alerte.
-//   4. Combined control : dashboard + MQTT, LCD statut, status MQTT complet.
-//
-// Mode auto : la temperature peut ouvrir le servo. Mode manuel : les
-// actionneurs obeissent seulement aux commandes.
-// L'alerte temperature active toujours la LED rouge et le buzzer.
+//   1. Clim (IR)      : bouton 1 ouvre la clim (servo 90 deg fixe, LED verte ON, LED rouge OFF),
+//                       bouton 2 ferme la clim (servo 0 deg, LED verte OFF, LED rouge ON).
+//   2. Consigne (pot) : potentiometre du Publisher -> temperature consigne affichee sur LCD.
+//   3. Combined ctrl  : dashboard + MQTT, LCD statut, status MQTT complet.
 
 #include <WiFi.h>
 #include <PubSubClient.h>
@@ -54,45 +48,37 @@ const int PIN_LED_RED   = 26;   // alerte
 const int PIN_I2C_SDA   = 21;
 const int PIN_I2C_SCL   = 22;
 
-const unsigned long DELAI_PORTE_MS = 5000;
-const unsigned long DELAI_LUMIERE_MS = 5000;
-const unsigned long TELEMETRIE_PERDUE_MS = 15000;
 const unsigned long STATUS_PERIODE_MS = 5000;
 const unsigned long LCD_PERIODE_MS = 3000;
 const unsigned long LCD_RAFRAICHIR_MS = 500;
-const int LCD_PAGES = 4;
+const int LCD_PAGES = 2;
 
 // ------------------------------------------------------------------ Objets
 WiFiClient net;
 PubSubClient mqtt(net);
 Servo volet;
-LiquidCrystal_I2C lcd(0x27, 16, 2);
+LiquidCrystal_I2C lcd27(0x27, 16, 2);
+LiquidCrystal_I2C lcd3F(0x3F, 16, 2);
+LiquidCrystal_I2C* lcd = &lcd27;
+bool lcdPresent = false;
 
 // ------------------------------------------------------------------ Etat recu du Publisher
 float temperature = 0;
 float humidite = 0;
 float pression = 0;
-float seuil = 30.0f;
+float seuil = 24.0f;
 int luminositePot = 0;             // 0-100 % (potentiometre du Publisher)
-bool potInitialise = false;        // 1re valeur = calibration, pas un reglage
-bool fanAuto = false;              // ventilateur (servo) actif par temperature
 bool aiAnomalie = false;
 String aiActivite = "inconnue";
 String alerteActive = "";
-unsigned long derniereTelemetryMs = 0;
-bool telemetrieRecue = false;
 
 // ------------------------------------------------------------------ Etat local
-bool modeAuto = true;              // true = automatique, false = manuel
-int servoAngle = 0;                // porte : 0 = fermee, 90 = ouverte
+bool modeAuto = true;              // conserve pour compatibilite status MQTT
+bool climOn = false;               // false = fermee (defaut), true = ouverte
+int servoAngle = 0;                // defaut : 0 deg, bouton 1 : 90 deg fixe
 
 bool lampeAllumee = false;
-int luminosite = 0;                // 0-100 % appliquee a la LED verte
-int luminositeForcee = -1;         // >= 0 : valeur choisie via dashboard/MQTT
-bool lampeAuto = false;
-bool porteAutoOuverte = false;
-
-bool alerteActivee = false;
+int luminosite = 0;                // 0 ou 100 % selon etat clim
 
 // Buzzer
 unsigned long buzzerJusqu = 0;     // bip manuel / commande
@@ -117,27 +103,6 @@ void setServo(int angle) {
   statusSale = true;
 }
 
-void appliquerLampe() {
-  int duty = lampeAllumee ? (luminosite * 255) / 100 : 0;
-  duty = constrain(duty, 0, 255);
-  ledcWrite(PIN_LED_GREEN, duty);
-}
-
-void setLampe(bool on) {
-  if (lampeAllumee == on) return;
-  lampeAllumee = on;
-  appliquerLampe();
-  statusSale = true;
-}
-
-void setLuminosite(int valeur) {
-  valeur = constrain(valeur, 0, 100);
-  if (luminosite == valeur) return;
-  luminosite = valeur;
-  appliquerLampe();
-  statusSale = true;
-}
-
 void bipBuzzer(unsigned long dureeMs) {
   digitalWrite(PIN_BUZZER, HIGH);
   buzzerEtat = true;
@@ -150,8 +115,19 @@ bool alerteCourante() {
 }
 
 void majLeds() {
-  bool alerte = alerteCourante();
-  digitalWrite(PIN_LED_RED, alerte ? HIGH : LOW);
+  // LED verte allumee si clim ouverte, LED rouge allumee si clim fermee.
+  ledcWrite(PIN_LED_GREEN, climOn ? 255 : 0);
+  digitalWrite(PIN_LED_RED, climOn ? LOW : HIGH);
+}
+
+void setClim(bool ouverte, int angle = -1) {
+  climOn = ouverte;
+  int cible = ouverte ? (angle > 0 ? angle : 90) : 0;
+  setServo(cible);
+  lampeAllumee = climOn;
+  luminosite = climOn ? 100 : 0;
+  majLeds();
+  statusSale = true;
 }
 
 void montrerPage(int page, unsigned long dureeMs) {
@@ -185,11 +161,6 @@ bool lireBooleen(JsonDocument& doc) {
   return false;
 }
 
-float lireNombre(JsonDocument& doc, const char* cle, float defaut) {
-  if (!doc[cle].isNull()) return doc[cle].as<float>();
-  return defaut;
-}
-
 void publierStatus() {
   if (!mqtt.connected()) return;
   JsonDocument doc;
@@ -206,7 +177,8 @@ void publierStatus() {
   doc["buzzer"] = buzzerLogique;
   doc["alert"] = alerteActive.length() ? alerteActive.c_str() : nullptr;
   doc["threshold"] = seuil;
-  doc["led"] = alerteCourante() ? "red" : "green";
+  doc["clim"] = climOn;
+  doc["led"] = climOn ? "green" : "red";
   doc["uptime"] = millis() / 1000;
   char buf[400];
   serializeJson(doc, buf);
@@ -218,47 +190,24 @@ void publierStatus() {
 // ------------------------------------------------------------------ LCD
 
 void ecrireLigneLcd(int ligne, const char* texte) {
+  if (!lcdPresent) return;
   char buf[17];
   snprintf(buf, sizeof(buf), "%-16.16s", texte);
-  lcd.setCursor(0, ligne);
-  lcd.print(buf);
+  lcd->setCursor(0, ligne);
+  lcd->print(buf);
 }
 
 void afficherLcd() {
   char l0[24];
   char l1[24];
 
-  // Scenario 4 / 5 : plus de telemetrie depuis 15 s.
-  if (!telemetrieRecue || millis() - derniereTelemetryMs > TELEMETRIE_PERDUE_MS) {
-    ecrireLigneLcd(0, "NO DATA");
-    ecrireLigneLcd(1, "Wait Publisher");
-    return;
-  }
-
-  if (pageLcd == 0) {
-    // Scenario 1 : luminosite et etat de la lampe.
-    snprintf(l0, sizeof(l0), "Light:%-3s %3d%%", lampeAllumee ? "ON" : "OFF", luminosite);
-    snprintf(l1, sizeof(l1), "Seuil:%4.1fC", seuil);
-  } else if (pageLcd == 1) {
-    // Scenario 3 : etat de la porte automatique.
-    snprintf(l0, sizeof(l0), "Door: %s", servoAngle > 0 ? "OPEN" : "CLOSED");
-    snprintf(l1, sizeof(l1), "Angle:%3d deg", servoAngle);
-  } else if (pageLcd == 2) {
-    // Scenario 4 : temperature et alerte (buzzer + LED rouge).
-    snprintf(l0, sizeof(l0), "Temp:%5.1fC", temperature);
-    snprintf(l1, sizeof(l1), "Alert: %s", alerteCourante() ? "ON" : "OFF");
+  // Affiche toujours l'etat de la clim, l'angle du servo et la consigne (potentiometre).
+  if (pageLcd == 1) {
+    snprintf(l0, sizeof(l0), "Servo:%3d deg", servoAngle);
+    snprintf(l1, sizeof(l1), "LED:%s", climOn ? "VERTE (ON)" : "ROUGE (OFF)");
   } else {
-    // Scenario 5 : statut combine.
-    if (alerteCourante()) {
-      snprintf(l0, sizeof(l0), "%s",
-               alerteActive == "high_temperature" ? "ALERT:HIGH TEMP" : "ALERT:AI ANOM");
-    } else {
-      snprintf(l0, sizeof(l0), "Status: OK");
-    }
-    snprintf(l1, sizeof(l1), "L:%c D:%c A:%c",
-             lampeAllumee ? 'Y' : 'N',
-             servoAngle > 0 ? 'Y' : 'N',
-             alerteCourante() ? 'Y' : 'N');
+    snprintf(l0, sizeof(l0), "Clim:%-6s%3dd", climOn ? "OPEN" : "CLOSED", servoAngle);
+    snprintf(l1, sizeof(l1), "Consigne:%4.1f C", seuil);
   }
 
   ecrireLigneLcd(0, l0);
@@ -268,64 +217,16 @@ void afficherLcd() {
 // ------------------------------------------------------------------ Automatismes
 
 void appliquerAutomatismes(unsigned long maintenant) {
-  bool alerte = alerteCourante();
-
-  // Alerte active -> LED rouge + buzzer (toujours, meme en mode manuel).
-  if (alerte != alerteActivee) {
-    alerteActivee = alerte;
-    if (alerte) montrerPage(2, 5000);   // montre immediatement la page temperature
-    statusSale = true;
-  }
+  // LEDs strictement pilotees par l'etat de la clim (ouverte = verte, fermee = rouge).
   majLeds();
 
-  // Buzzer : bip manuel prioritaire, sinon bip intermittent pendant l'alerte.
-  bool bipManuel = (buzzerJusqu != 0 && maintenant < buzzerJusqu);
+  // Buzzer : uniquement sur bip manuel commande (pas de sirene auto sur temperature).
+  bool sortie = (buzzerJusqu != 0 && maintenant < buzzerJusqu);
   if (buzzerJusqu != 0 && maintenant >= buzzerJusqu) buzzerJusqu = 0;
-  bool sortie = bipManuel ? true : (alerte ? ((maintenant % 800) < 400) : false);
   if (sortie != buzzerEtat) {
     buzzerEtat = sortie;
     digitalWrite(PIN_BUZZER, buzzerEtat ? HIGH : LOW);
   }
-
-  bool telemetriePerdue =
-      !telemetrieRecue || maintenant - derniereTelemetryMs > TELEMETRIE_PERDUE_MS;
-  if (telemetriePerdue) {
-    // Publisher muet : on efface l'alerte pour arreter le buzzer et la LED rouge.
-    if (alerteActive.length() > 0 || aiAnomalie) {
-      alerteActive = "";
-      aiAnomalie = false;
-      statusSale = true;
-    }
-  }
-
-  // Ventilateur (servo) si temperature > seuil.
-  if (alerteActive == "high_temperature") {
-    if (!fanAuto) {
-      setServo(90);
-      fanAuto = true;
-      statusSale = true;
-    }
-  } else if (fanAuto) {
-    fanAuto = false;
-    if (!porteAutoOuverte) {
-      setServo(0);
-      statusSale = true;
-    }
-  }
-
-  if (!modeAuto) return;
-
-  // Securite : plus de telemetrie depuis 15 s -> etat sur.
-  if (telemetriePerdue) {
-    setServo(0);
-    setLampe(false);
-    lampeAuto = false;
-    porteAutoOuverte = false;
-    fanAuto = false;
-    return;
-  }
-
-
 }
 
 // ------------------------------------------------------------------ MQTT
@@ -343,36 +244,12 @@ void onMessage(char* topic, byte* payload, unsigned int length) {
     if (fabs(nouvelleTemp - temperature) > 0.05f) { temperature = nouvelleTemp; change = true; }
     humidite = doc["humidity"] | 0.0f;
     pression = doc["pressure"] | 0.0f;
-    float nouveauSeuil = doc["threshold"] | 30.0f;
+    float nouveauSeuil = doc["threshold"] | seuil;
     if (fabs(nouveauSeuil - seuil) > 0.01f) { seuil = nouveauSeuil; change = true; }
 
     int potB = doc["brightness"] | -1;
-    bool potBouge = false;
     if (potB >= 0) {
-      potB = constrain(potB, 0, 100);
-      if (!potInitialise) {
-        // Premiere valeur recue : on synchronise le pot sans allumer la lampe.
-        potInitialise = true;
-        luminositePot = potB;
-        change = true;
-      } else if (potB != luminositePot) {
-        // Le potentiometre a bouge : il reprend la main sur la luminosite.
-        luminositePot = potB;
-        luminositeForcee = -1;
-        potBouge = true;
-        change = true;
-      }
-    }
-    int nouvelleLuminosite = (luminositeForcee >= 0) ? luminositeForcee : luminositePot;
-    if (nouvelleLuminosite != luminosite) {
-      luminosite = nouvelleLuminosite;
-      appliquerLampe();
-      change = true;
-    }
-    if (potBouge && modeAuto) {
-      // Scenario 1 : tourner le potentiometre allume/eteint la lampe (0 % = OFF).
-      lampeAuto = false;
-      setLampe(luminosite > 0);
+      luminositePot = constrain(potB, 0, 100);
     }
 
     aiAnomalie = doc["ai_anomaly"] | false;
@@ -383,8 +260,6 @@ void onMessage(char* topic, byte* payload, unsigned int length) {
     if (nouvelleAlerte == "cleared") nouvelleAlerte = "";
     if (nouvelleAlerte != alerteActive) { alerteActive = nouvelleAlerte; change = true; }
 
-    derniereTelemetryMs = millis();
-    telemetrieRecue = true;
     if (change) statusSale = true;
     return;
   }
@@ -397,52 +272,22 @@ void onMessage(char* topic, byte* payload, unsigned int length) {
   Serial.print("Ordre recu : ");
   Serial.println(action);
 
-  if (!strcmp(action, "servo") || !strcmp(action, "door") || !strcmp(action, "porte")) {
+  if (!strcmp(action, "clim")) {
+    bool open = lireBooleen(doc);
+    int angle = doc["angle"] | (open ? 90 : 0);
+    setClim(open, angle);
+    montrerPage(0, 4000);
+  } else if (!strcmp(action, "servo") || !strcmp(action, "door") || !strcmp(action, "porte")) {
     float angle = doc["angle"] | doc["value"] | doc["valeur"] | 0.0f;
-    setServo((int)round(angle));
-    porteAutoOuverte = false;
-    montrerPage(1, 4000);
-    statusSale = true;
-  } else if (!strcmp(action, "light") || !strcmp(action, "lampe") || !strcmp(action, "led")) {
-    bool on = lireBooleen(doc);
-    lampeAuto = false;
-    if (on && luminosite <= 0) {
-      // Allumer sans luminosite connue : on reprend le pot, sinon 100 %.
-      // On force la valeur pour qu'elle ne soit pas ecrasee par la telemetrie.
-      int cible = luminositePot > 0 ? luminositePot : 100;
-      luminositeForcee = cible;
-      setLuminosite(cible);
-    }
-    setLampe(on);
+    int cible = constrain((int)round(angle), 0, 180);
+    setClim(cible > 0, cible);
     montrerPage(0, 4000);
-    statusSale = true;
-  } else if (!strcmp(action, "brightness") || !strcmp(action, "luminosite") || !strcmp(action, "bright")) {
-    float v = lireNombre(doc, "value", lireNombre(doc, "valeur", -1.0f));
-    if (v >= 0) {
-      int b = constrain((int)round(v), 0, 100);
-      luminositeForcee = b;
-      lampeAuto = false;
-      setLuminosite(b);
-      setLampe(b > 0);
-      montrerPage(0, 4000);
-      statusSale = true;
-    }
-  } else if (!strcmp(action, "brightness_pot") || !strcmp(action, "light_pot")) {
-    luminositeForcee = -1;
-    lampeAuto = false;
-    setLuminosite(luminositePot);
-    if (modeAuto) setLampe(luminositePot > 0);
-    montrerPage(0, 4000);
-    statusSale = true;
   } else if (!strcmp(action, "buzzer")) {
     bipBuzzer(300);
     statusSale = true;
   } else if (!strcmp(action, "mode")) {
     const char* m = doc["mode"] | doc["valeur"] | "auto";
     modeAuto = strcmp(m, "manual") != 0;
-    lampeAuto = false;
-    porteAutoOuverte = false;
-    montrerPage(3, 4000);
     statusSale = true;
   } else if (!strcmp(action, "set_threshold")) {
     // Le seuil est gere par le Publisher (il repond via telemetry.threshold).
@@ -502,21 +347,38 @@ void setup() {
   digitalWrite(PIN_LED_RED, LOW);
 
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL);
-  lcd.init();
-  lcd.backlight();
-  lcd.setCursor(0, 0);
-  lcd.print("SmartSense AI   ");
-  lcd.setCursor(0, 1);
-  lcd.print("Subscriber...   ");
+  Wire.beginTransmission(0x27);
+  if (Wire.endTransmission() == 0) {
+    lcd = &lcd27;
+    lcdPresent = true;
+  } else {
+    Wire.beginTransmission(0x3F);
+    if (Wire.endTransmission() == 0) {
+      lcd = &lcd3F;
+      lcdPresent = true;
+    }
+  }
+  if (lcdPresent) {
+    lcd->init();
+    lcd->backlight();
+    lcd->setCursor(0, 0);
+    lcd->print("SmartSense AI   ");
+    lcd->setCursor(0, 1);
+    lcd->print("Subscriber...   ");
+  } else {
+    Serial.println("LCD absent sur 21/22 (0x27 / 0x3F)");
+  }
 
   volet.setPeriodHertz(50);
   volet.attach(PIN_SERVO, 500, 2400);
   volet.write(0);
   servoAngle = 0;
 
-  // Lampe intelligente en PWM (0-100 % -> duty 0-255) sur la LED verte.
+  // LED verte en PWM (0 ou 255) et LED rouge opposee (clim fermee = rouge ON).
   ledcAttach(PIN_LED_GREEN, 5000, 8);
-  ledcWrite(PIN_LED_GREEN, 0);
+  climOn = false;
+  majLeds();
+  afficherLcd();
 
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   Serial.print("WiFi");
@@ -544,10 +406,10 @@ void loop() {
 
   appliquerAutomatismes(maintenant);
 
-  // LCD : rotation des 4 pages toutes les 3 s + rafraichissement 2x/s.
+  // LCD : rafraichissement 2x/s (affiche etat clim + angle + consigne).
   if (maintenant >= forcerPageJusqu && maintenant - dernierLcd >= LCD_PERIODE_MS) {
     dernierLcd = maintenant;
-    pageLcd = (pageLcd + 1) % LCD_PAGES;
+    pageLcd = (pageLcd + 1) % 2;
     afficherLcd();
     dernierLcdRafraichir = maintenant;
   } else if (maintenant - dernierLcdRafraichir >= LCD_RAFRAICHIR_MS) {

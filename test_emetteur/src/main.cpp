@@ -1,14 +1,19 @@
 // Scenario emetteur.
-// Potentiometre 34 : position 0-100 %, envoyee au recepteur pour l'angle du servo.
-// BME280 21/22 : temperature.
-// Recepteur IR 27 : telecommande.
-// Envoie ces valeurs a la carte recepteur.
+// Potentiometre 34 : temperature consigne (16-30 C), envoyee au recepteur pour l'afficheur LCD.
+// BME280 21/22 : temperature ambiante (optionnel).
+// Recepteur IR 27 : telecommande (bouton 1 = ouvrir clim, bouton 2 = fermer clim).
+// Envoie ces valeurs a la carte recepteur via ESP-NOW.
 
 #include <Arduino.h>
 #include <Wire.h>
 #include <WiFi.h>
 #include <esp_now.h>
+#if __has_include(<Adafruit_BME280.h>)
 #include <Adafruit_BME280.h>
+#define HAS_BME_LIB 1
+#else
+#define HAS_BME_LIB 0
+#endif
 
 const int PIN_POT = 34;
 const int PIN_IR = 27;
@@ -23,11 +28,16 @@ struct Message {
   uint32_t touche;
 };
 
+#if HAS_BME_LIB
 Adafruit_BME280 bme;
+#endif
 bool bmeOk = false;
 unsigned long dernierEnvoi = 0;
 unsigned long dernierIrMs = 0;
 int derniereLuminosite = -1;
+int derniereConsigne = -1;
+int derniereConsigneEnvoyee = -1;
+int dernierPotBrut = -1;
 uint32_t toucheAEnvoyer = 0;
 
 bool lireNec(uint32_t& code) {
@@ -72,11 +82,15 @@ void setup() {
   delay(300);
 
   pinMode(PIN_POT, INPUT);
-  pinMode(PIN_IR, INPUT);
+  pinMode(PIN_IR, INPUT_PULLUP);
 
+#if HAS_BME_LIB
   Wire.begin(21, 22);
   bmeOk = bme.begin(0x76);
   if (!bmeOk) bmeOk = bme.begin(0x77);
+#else
+  bmeOk = false;
+#endif
 
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();
@@ -108,8 +122,17 @@ void loop() {
   for (int i = 0; i < 8; i++) pot += analogRead(PIN_POT);
   pot /= 8;
   int luminosite = constrain((int)round(pot * 100.0 / 4095.0), 0, 100);
-  int consigne = constrain(16 + (int)round(pot * 14.0 / 4095.0), 16, 30);
+  int consigneCalc = constrain(16 + (int)round(pot * 14.0 / 4095.0), 16, 30);
+  if (derniereConsigne == -1 || (consigneCalc != derniereConsigne && abs(pot - dernierPotBrut) >= 60)) {
+    derniereConsigne = consigneCalc;
+    dernierPotBrut = pot;
+  }
+  int consigne = derniereConsigne;
+#if HAS_BME_LIB
   float temperature = bmeOk ? bme.readTemperature() : NAN;
+#else
+  float temperature = NAN;
+#endif
 
   Message message;
   message.luminosite = luminosite;
@@ -118,14 +141,17 @@ void loop() {
   message.consigne = consigne;
   message.touche = toucheAEnvoyer;
 
-  bool change = luminosite != derniereLuminosite || toucheAEnvoyer != 0;
+  bool change = luminosite != derniereLuminosite || consigne != derniereConsigneEnvoyee || toucheAEnvoyer != 0;
   if (change || millis() - dernierEnvoi >= 80) {
     dernierEnvoi = millis();
     derniereLuminosite = luminosite;
+    derniereConsigneEnvoyee = consigne;
     envoyer(message);
     toucheAEnvoyer = 0;
 
-    Serial.print("POT ");
+    Serial.print("CONS ");
+    Serial.print(consigne);
+    Serial.print("C  POT ");
     Serial.print(luminosite);
     Serial.print("% brut ");
     Serial.print(pot);

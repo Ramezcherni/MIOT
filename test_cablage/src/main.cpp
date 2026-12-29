@@ -1,22 +1,13 @@
 // Scenario climatiseur.
-// La telecommande commande la clim. Le potentiometre commande le volet.
+// La telecommande commande la clim. Le potentiometre varie la temperature (consigne).
 //
-// 1 allumer, servo a 30 degres
-// 2 eteindre, servo a 0
-// 3 consigne -1      4 consigne +1
-// 5 temperature      6 consigne
-// 7 etat complet
-// 8 volet ouvert     9 volet ferme
-// 0 silence
-// OK mode auto
-// haut/bas consigne  gauche/droite ventilateur
-//
-// Apres la touche 1, tourner le potentiometre fait tourner le servo
-// du meme mouvement.
-// LED verte : clim en train de refroidir.
-// LED rouge : temperature au-dessus de la consigne.
-// Buzzer : bip a chaque touche, alarme si trop chaud et clim eteinte.
-// LCD : etat de la clim.
+// Servo par defaut : 0 degres (clim fermee).
+// 1 : ouvrir clim, servo a 90 degres et reste fixe.
+// 2 : fermer clim, servo reprend la valeur initiale 0 degres.
+// Potentiometre : varie la temperature (16-30 C) affichee sur le LCD.
+// LED verte (D25) : allumee si la clim est ouverte.
+// LED rouge (D26) : allumee si la clim est fermee.
+// LCD : etat de la clim, angle du servo, temperature consigne.
 // Servo : fil jaune sur D14.
 
 #include <Arduino.h>
@@ -48,21 +39,16 @@ bool lcdPresent = false;
 int angleVolet = 0;
 
 volatile bool messageRecu = false;
-volatile int potPourcent = 0;
+volatile int consigneRecue = 24;
+volatile bool consigneMaj = false;
 volatile float temperature = NAN;
 volatile int bmeOk = 0;
 volatile uint32_t toucheRecue = 0;
 volatile unsigned long dernierMessage = 0;
 
 bool climOn = false;
-bool modeAuto = true;
-bool silence = false;
-bool suiviPot = false;
 int consigne = 24;
-int ventilateur = 50;
 int affichage = 0;
-int potReference = 0;
-int dernierPot = -1;
 unsigned long dernierIrMs = 0;
 unsigned long dernierLcd = 0;
 unsigned long buzzerJusqu = 0;
@@ -115,11 +101,19 @@ bool lireNec(uint32_t& code) {
   return true;
 }
 
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 3
 void onReceive(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
+#else
+void onReceive(const uint8_t* mac, const uint8_t* data, int len) {
+#endif
   if (len != sizeof(Message)) return;
   Message message;
   memcpy(&message, data, sizeof(message));
-  potPourcent = constrain(message.luminosite, 0, 100);
+  int nouvelleConsigne = constrain(message.consigne, 16, 30);
+  if (nouvelleConsigne != consigneRecue) {
+    consigneRecue = nouvelleConsigne;
+    consigneMaj = true;
+  }
   temperature = message.temperature;
   bmeOk = message.bmeOk;
   if (message.touche != 0) toucheRecue = message.touche;
@@ -139,44 +133,21 @@ bool temperatureOk() {
   return bmeOk && !isnan(temperature);
 }
 
-bool tropChaud() {
-  return temperatureOk() && temperature > (float)consigne;
-}
-
-bool doitRefroidir() {
-  if (!climOn) return false;
-  if (!modeAuto) return true;
-  if (!temperatureOk()) return true;
-  return tropChaud();
-}
-
 void bip() {
   digitalWrite(PIN_BUZZER, HIGH);
   buzzerJusqu = millis() + 100;
 }
 
 void appliquerSorties() {
-  bool lien = messageRecu && millis() - dernierMessage < 2000;
-  if (lien) dernierPot = potPourcent;
-
-  if (suiviPot && lien && dernierPot >= 0) {
-    int cible = constrain(30 + (dernierPot - potReference) * 150 / 100, 0, 180);
-    definirServo(cible);
-  }
-
-  bool froid = doitRefroidir();
-  int duty = 0;
-  if (froid) duty = map(constrain(ventilateur, 0, 100), 0, 100, 15, 255);
-  ledcWrite(PIN_LED_VERTE, duty);
-
-  digitalWrite(PIN_LED_ROUGE, tropChaud() ? HIGH : LOW);
+  // LED verte allumee si clim ouverte, LED rouge allumee si clim fermee.
+  digitalWrite(PIN_LED_VERTE, climOn ? HIGH : LOW);
+  digitalWrite(PIN_LED_ROUGE, climOn ? LOW : HIGH);
 
   if (buzzerJusqu != 0 && millis() < buzzerJusqu) {
     digitalWrite(PIN_BUZZER, HIGH);
   } else {
     buzzerJusqu = 0;
-    bool alarme = tropChaud() && !climOn && !silence;
-    digitalWrite(PIN_BUZZER, alarme && ((millis() % 1000) < 180) ? HIGH : LOW);
+    digitalWrite(PIN_BUZZER, LOW);
   }
 }
 
@@ -189,15 +160,15 @@ void afficher() {
     if (temperatureOk()) snprintf(l1, sizeof(l1), "%5.1f C", (float)temperature);
     else snprintf(l1, sizeof(l1), "Capteur absent");
   } else if (affichage == 2) {
-    snprintf(l0, sizeof(l0), "Consigne");
+    snprintf(l0, sizeof(l0), "Temp Consigne");
     snprintf(l1, sizeof(l1), "%d C", consigne);
   } else if (affichage == 3) {
-    snprintf(l0, sizeof(l0), "%s %s", climOn ? "ON" : "OFF", modeAuto ? "AUTO" : "MANU");
-    snprintf(l1, sizeof(l1), "V:%d A:%3d", ventilateur, angleVolet);
+    snprintf(l0, sizeof(l0), "Clim: %s", climOn ? "OPEN" : "CLOSED");
+    snprintf(l1, sizeof(l1), "Servo:%3d LED:%c", angleVolet, climOn ? 'V' : 'R');
   } else {
-    snprintf(l0, sizeof(l0), "Clim:%s %2dC", climOn ? "ON " : "OFF", consigne);
-    if (temperatureOk()) snprintf(l1, sizeof(l1), "T:%4.1f A:%3d", (float)temperature, angleVolet);
-    else snprintf(l1, sizeof(l1), "T:--.- A:%3d", angleVolet);
+    snprintf(l0, sizeof(l0), "Clim:%-6s%3dd", climOn ? "OPEN" : "CLOSED", angleVolet);
+    if (temperatureOk()) snprintf(l1, sizeof(l1), "C:%2dC  T:%4.1fC", consigne, (float)temperature);
+    else snprintf(l1, sizeof(l1), "TempCons: %2d C", consigne);
   }
 
   ecrire(0, l0);
@@ -210,34 +181,24 @@ void appliquer(uint32_t code) {
   bip();
 
   switch (code) {
+    // Bouton 1 : Elegoo 17-key (0xBA45FF00), Car MP3 (0xF30CFF00), Wokwi (0xCF30FF00 / 0xFF30CF)
     case 0xBA45FF00:
+    case 0xF30CFF00:
+    case 0xCF30FF00:
     case 0xFF30CF:
       climOn = true;
-      suiviPot = true;
-      potReference = dernierPot >= 0 ? dernierPot : potPourcent;
-      definirServo(30);
+      definirServo(90);
       affichage = 0;
-      Serial.println("Touche 1 / Clim ON / Servo 30");
+      Serial.println("Touche 1 / Clim OPEN / Servo 90 fixe");
       break;
+    // Bouton 2 : Elegoo 17-key (0xB946FF00), Car MP3 & Wokwi (0xE718FF00 / 0xFF18E7)
     case 0xB946FF00:
+    case 0xE718FF00:
     case 0xFF18E7:
       climOn = false;
-      suiviPot = false;
       definirServo(0);
       affichage = 0;
-      Serial.println("Touche 2 / Clim OFF / Servo 0");
-      break;
-    case 0xB847FF00:
-    case 0xAD52FF00:
-      consigne = constrain(consigne - 1, 16, 30);
-      affichage = 2;
-      Serial.println("Consigne -");
-      break;
-    case 0xBB44FF00:
-    case 0xE718FF00:
-      consigne = constrain(consigne + 1, 16, 30);
-      affichage = 2;
-      Serial.println("Consigne +");
+      Serial.println("Touche 2 / Clim CLOSED / Servo 0");
       break;
     case 0xBF40FF00:
       affichage = 1;
@@ -249,50 +210,29 @@ void appliquer(uint32_t code) {
       break;
     case 0xF807FF00:
     case 0xF20DFF00:
+    case 0xE916FF00:
       affichage = 3;
       Serial.println("Etat");
       break;
     case 0xEA15FF00:
-      suiviPot = false;
-      modeAuto = false;
+      climOn = true;
       definirServo(90);
       affichage = 0;
       Serial.println("Volet ouvert");
       break;
     case 0xF609FF00:
-      suiviPot = false;
-      modeAuto = false;
+      climOn = false;
       definirServo(0);
       affichage = 0;
       Serial.println("Volet ferme");
       break;
     case 0xE619FF00:
-      silence = true;
       buzzerJusqu = 0;
       digitalWrite(PIN_BUZZER, LOW);
       Serial.println("Silence");
       break;
-    case 0xE31CFF00:
-      modeAuto = true;
-      affichage = 0;
-      Serial.println("Mode auto");
-      break;
-    case 0xE916FF00:
-      affichage = 3;
-      Serial.println("Etat");
-      break;
-    case 0xF708FF00:
-      ventilateur = constrain(ventilateur - 10, 0, 100);
-      affichage = 0;
-      Serial.println("Ventilateur -");
-      break;
-    case 0xA55AFF00:
-      ventilateur = constrain(ventilateur + 10, 0, 100);
-      affichage = 0;
-      Serial.println("Ventilateur +");
-      break;
     default:
-      affichage = 3;
+      affichage = 0;
       Serial.println("Code inconnu");
       break;
   }
@@ -306,14 +246,13 @@ void setup() {
   Serial.begin(115200);
   delay(300);
 
-  pinMode(PIN_IR, INPUT);
+  pinMode(PIN_IR, INPUT_PULLUP);
   pinMode(PIN_BUZZER, OUTPUT);
+  pinMode(PIN_LED_VERTE, OUTPUT);
   pinMode(PIN_LED_ROUGE, OUTPUT);
   digitalWrite(PIN_BUZZER, LOW);
+  digitalWrite(PIN_LED_VERTE, LOW);
   digitalWrite(PIN_LED_ROUGE, LOW);
-
-  ledcAttach(PIN_LED_VERTE, 5000, 8);
-  ledcWrite(PIN_LED_VERTE, 0);
 
   Wire.begin(21, 22);
   Wire.setClock(100000);
@@ -350,11 +289,19 @@ void setup() {
   if (esp_now_init() != ESP_OK) Serial.println("ESP-NOW echec");
   esp_now_register_recv_cb(onReceive);
 
+  appliquerSorties();
   afficher();
   Serial.println("Climatiseur pret");
 }
 
 void loop() {
+  if (consigneMaj) {
+    consigneMaj = false;
+    consigne = consigneRecue;
+    afficher();
+    dernierLcd = millis();
+  }
+
   uint32_t codeLocal = 0;
   if (lireNec(codeLocal) && codeLocal != 0 && codeLocal != 0xFFFFFFFF) {
     if (codeLocal != dernierCode || millis() - dernierIrMs >= 400) {

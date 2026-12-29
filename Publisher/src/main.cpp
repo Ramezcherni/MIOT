@@ -9,10 +9,11 @@
 //   ecoute  smartsense/device01/ai          resultats IA publies par le serveur
 //
 // Scenarios :
-//   1. Smart lighting   : le potentiometre (D34) regle la luminosite 0-100 %.
-//   2. Volet            : la telecommande ou le dashboard commande le servo.
-//   3. Temperature      : BME280 + seuil reglable -> alerte high_temperature.
-//   4. Combined control : tous les etats passent par MQTT (dashboard + serveur).
+//   1. Clim (IR)       : touche 1 ouvre la clim (servo 90 deg fixe, LED verte ON),
+//                        touche 2 ferme la clim (servo 0 deg, LED rouge ON).
+//   2. Consigne (pot)  : le potentiometre (D34) varie la temperature consigne (16-30 C).
+//   3. Temperature     : BME280 (si branche) + seuil -> telemetrie MQTT.
+//   4. Combined control: tous les etats passent par MQTT (dashboard + serveur).
 
 #include <WiFi.h>
 #include <PubSubClient.h>
@@ -41,12 +42,14 @@ const char* TOPIC_AI        = "smartsense/device01/ai";
 // ------------------------------------------------------------------ Broches
 const int PIN_I2C_SDA = 21;
 const int PIN_I2C_SCL = 22;
-const int PIN_POT     = 34;   // luminosite 0-100 %
+const int PIN_POT     = 34;   // potentiometre : consigne temperature 16-30 C
 const int PIN_IR      = 27;   // recepteur IR (commandes telecommande)
 
 const float SEUIL_TEMP_MIN = 15.0f;
 const float SEUIL_TEMP_MAX = 40.0f;
-const float SEUIL_TEMP_DEFAUT = 30.0f;
+const float POT_TEMP_MIN   = 16.0f;
+const float POT_TEMP_MAX   = 30.0f;
+const float SEUIL_TEMP_DEFAUT = 24.0f;
 
 // ------------------------------------------------------------------ Objets
 WiFiClient net;
@@ -61,8 +64,10 @@ float humidite = NAN;
 float pression = NAN;
 
 int potBrut = 0;
+int dernierPotBrut = -1;
+bool potInitialise = false;
+float dernierSeuilPot = SEUIL_TEMP_DEFAUT;
 int luminositePot = 0;
-int derniereLuminositeEnvoyee = -1;
 float seuil = SEUIL_TEMP_DEFAUT;
 float dernierSeuilEnvoye = -1.0f;
 
@@ -115,26 +120,46 @@ void lireCapteurs() {
 }
 
 void lirePotentiometre() {
-  potBrut = analogRead(PIN_POT);
+  long somme = 0;
+  for (int i = 0; i < 8; i++) {
+    somme += analogRead(PIN_POT);
+  }
+  potBrut = (int)(somme / 8);
   luminositePot = constrain((int)round(potBrut * 100.0f / 4095.0f), 0, 100);
+
+  float valeur = POT_TEMP_MIN + (potBrut / 4095.0f) * (POT_TEMP_MAX - POT_TEMP_MIN);
+  valeur = constrain(valeur, POT_TEMP_MIN, POT_TEMP_MAX);
+  float seuilPot = round(valeur * 2.0f) / 2.0f;   // pas de 0,5 C
+
+  if (!potInitialise) {
+    potInitialise = true;
+    dernierPotBrut = potBrut;
+    dernierSeuilPot = seuilPot;
+    seuil = seuilPot;
+  } else if (abs(potBrut - dernierPotBrut) >= 45 && fabs(seuilPot - dernierSeuilPot) > 0.01f) {
+    dernierPotBrut = potBrut;
+    dernierSeuilPot = seuilPot;
+    seuil = seuilPot;
+  }
 }
 
-void publierCommandeLampe(bool on);
+void publierCommandeClim(bool open);
 void publierCommandeServo(int angle);
 void publierCommandeBuzzer();
 
 void gererIr() {
   if (!IrReceiver.decode()) return;
+  bool isRepeat = (IrReceiver.decodedIRData.flags & IRDATA_FLAGS_IS_REPEAT) != 0;
   uint8_t code = IrReceiver.decodedIRData.command;
   IrReceiver.resume();
+  if (isRepeat || code == 0) return;
 
-  // Codes de la telecommande (NEC) : memes que cerveau.js.
-  if (code == 0x30 || code == 0x7A) {
-    // ON / relais ON -> lampe ON
-    publierCommandeLampe(true);
-  } else if (code == 0x18 || code == 0x10) {
-    // OFF / relais OFF -> lampe OFF
-    publierCommandeLampe(false);
+  // Bouton 1 (physique Elegoo 0x45, Car MP3 0x0C, Wokwi 0x30) -> ouvrir clim (90 deg fixe)
+  // Bouton 2 (physique Elegoo 0x46, Car MP3 / Wokwi 0x18)      -> fermer clim (0 deg)
+  if (code == 0x45 || code == 0x0C || code == 0x30) {
+    publierCommandeClim(true);
+  } else if (code == 0x46 || code == 0x18) {
+    publierCommandeClim(false);
   } else if (code == 0x38) {
     publierCommandeServo(90);
   } else if (code == 0x5A) {
@@ -146,11 +171,12 @@ void gererIr() {
   Serial.println(code, HEX);
 }
 
-void publierCommandeLampe(bool on) {
+void publierCommandeClim(bool open) {
   if (!mqtt.connected()) return;
   JsonDocument doc;
-  doc["action"] = "light";
-  doc["value"] = on;
+  doc["action"] = "clim";
+  doc["value"] = open;
+  doc["angle"] = open ? 90 : 0;
   char buf[120];
   serializeJson(doc, buf);
   mqtt.publish(TOPIC_COMMAND, buf);
@@ -344,19 +370,17 @@ void loop() {
     dernierSeuilEnvoye = seuil;
   }
 
-  // Capteurs + potentiometre : toutes les secondes
-  if (maintenant - dernierCapteur >= 1000) {
+  // Capteurs + potentiometre : toutes les 250 ms pour reactivite du potentiometre
+  if (maintenant - dernierCapteur >= 250) {
     dernierCapteur = maintenant;
     lireCapteurs();
     lirePotentiometre();
     majAlertes();
-    // Publication immediate si le seuil ou le potentiometre a change.
-    if (mqtt.connected() &&
-        (seuil != dernierSeuilEnvoye || luminositePot != derniereLuminositeEnvoyee)) {
+    // Publication immediate si la consigne (seuil) a change.
+    if (mqtt.connected() && fabs(seuil - dernierSeuilEnvoye) > 0.01f) {
       publierTelemetry();
       dernierTelemetry = maintenant;
       dernierSeuilEnvoye = seuil;
-      derniereLuminositeEnvoyee = luminositePot;
     }
   }
 
@@ -368,7 +392,6 @@ void loop() {
     dernierTelemetry = maintenant;
     publierTelemetry();
     dernierSeuilEnvoye = seuil;
-    derniereLuminositeEnvoyee = luminositePot;
   }
 
   delay(10);
