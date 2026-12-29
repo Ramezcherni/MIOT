@@ -84,6 +84,7 @@ bool demandeMajAlertes = false;
 unsigned long dernierTelemetry = 0;
 unsigned long dernierCapteur = 0;
 unsigned long dernierEssaiMqtt = 0;
+unsigned long dernierEssaiBme = 0;
 
 // ------------------------------------------------------------------ Outils
 
@@ -373,6 +374,12 @@ void loop() {
   // Capteurs + potentiometre : toutes les 250 ms pour reactivite du potentiometre
   if (maintenant - dernierCapteur >= 250) {
     dernierCapteur = maintenant;
+    if (!hasBME && maintenant - dernierEssaiBme >= 2000) {
+      dernierEssaiBme = maintenant;
+      hasBME = bme.begin(0x76);
+      if (!hasBME) hasBME = bme.begin(0x77);
+      if (hasBME) Serial.println("BME280: oui");
+    }
     lireCapteurs();
     lirePotentiometre();
     majAlertes();

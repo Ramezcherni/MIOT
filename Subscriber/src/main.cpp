@@ -19,7 +19,6 @@
 #include <PubSubClient.h>
 #include <Wire.h>
 #include <ArduinoJson.h>
-#include <ESP32Servo.h>
 #include <LiquidCrystal_I2C.h>
 
 // ------------------------------------------------------------------ Reseau
@@ -48,6 +47,13 @@ const int PIN_LED_RED   = 26;   // alerte
 const int PIN_I2C_SDA   = 21;
 const int PIN_I2C_SCL   = 22;
 
+// Servo 360 deg (calibre : 600 us x 150 ms ouvre 90 deg, 2400 us x 150 ms revient a 0 deg)
+const int ANGLE_CLIM_OUVERTE = 90;
+const int SERVO_US_STOP = 1500;
+const int SERVO_US_OUVRIR = 600;
+const int SERVO_US_FERMER = 2400;
+const unsigned long SERVO_DUREE_90_MS = 150;
+
 const unsigned long STATUS_PERIODE_MS = 5000;
 const unsigned long LCD_PERIODE_MS = 3000;
 const unsigned long LCD_RAFRAICHIR_MS = 500;
@@ -56,7 +62,6 @@ const int LCD_PAGES = 2;
 // ------------------------------------------------------------------ Objets
 WiFiClient net;
 PubSubClient mqtt(net);
-Servo volet;
 LiquidCrystal_I2C lcd27(0x27, 16, 2);
 LiquidCrystal_I2C lcd3F(0x3F, 16, 2);
 LiquidCrystal_I2C* lcd = &lcd27;
@@ -67,6 +72,7 @@ float temperature = 0;
 float humidite = 0;
 float pression = 0;
 float seuil = 24.0f;
+bool telemetrieRecue = false;
 int luminositePot = 0;             // 0-100 % (potentiometre du Publisher)
 bool aiAnomalie = false;
 String aiActivite = "inconnue";
@@ -95,10 +101,26 @@ int pageLcd = 0;
 
 // ------------------------------------------------------------------ Outils
 
+uint32_t usToDuty12(int pulseUs) {
+  pulseUs = constrain(pulseUs, 400, 2600);
+  return (uint32_t)(((unsigned long)pulseUs * 4096UL + 10000UL) / 20000UL);
+}
+
 void setServo(int angle) {
   angle = constrain(angle, 0, 180);
   if (angle == servoAngle) return;
-  volet.write(angle);
+  int delta = angle - servoAngle;
+  unsigned long duree = (unsigned long)(abs(delta) * (long)SERVO_DUREE_90_MS / 90L);
+  if (duree > 0) {
+    int pulseUs = delta > 0 ? SERVO_US_OUVRIR : SERVO_US_FERMER;
+    ledcAttach(PIN_SERVO, 50, 12);
+    ledcWrite(PIN_SERVO, usToDuty12(pulseUs));
+    delay(duree);
+    ledcWrite(PIN_SERVO, 0);
+    ledcDetach(PIN_SERVO);
+    pinMode(PIN_SERVO, OUTPUT);
+    digitalWrite(PIN_SERVO, LOW);
+  }
   servoAngle = angle;
   statusSale = true;
 }
@@ -122,7 +144,7 @@ void majLeds() {
 
 void setClim(bool ouverte, int angle = -1) {
   climOn = ouverte;
-  int cible = ouverte ? (angle > 0 ? angle : 90) : 0;
+  int cible = ouverte ? (angle > 0 ? angle : ANGLE_CLIM_OUVERTE) : 0;
   setServo(cible);
   lampeAllumee = climOn;
   luminosite = climOn ? 100 : 0;
@@ -201,13 +223,14 @@ void afficherLcd() {
   char l0[24];
   char l1[24];
 
-  // Affiche toujours l'etat de la clim, l'angle du servo et la consigne (potentiometre).
+  // Affiche toujours l'etat de la clim, l'angle du servo, la consigne et la temperature.
   if (pageLcd == 1) {
     snprintf(l0, sizeof(l0), "Servo:%3d deg", servoAngle);
     snprintf(l1, sizeof(l1), "LED:%s", climOn ? "VERTE (ON)" : "ROUGE (OFF)");
   } else {
     snprintf(l0, sizeof(l0), "Clim:%-6s%3dd", climOn ? "OPEN" : "CLOSED", servoAngle);
-    snprintf(l1, sizeof(l1), "Consigne:%4.1f C", seuil);
+    if (telemetrieRecue) snprintf(l1, sizeof(l1), "C:%2.0fC T:%4.1fC", seuil, temperature);
+    else snprintf(l1, sizeof(l1), "Consigne:%4.1f C", seuil);
   }
 
   ecrireLigneLcd(0, l0);
@@ -260,6 +283,7 @@ void onMessage(char* topic, byte* payload, unsigned int length) {
     if (nouvelleAlerte == "cleared") nouvelleAlerte = "";
     if (nouvelleAlerte != alerteActive) { alerteActive = nouvelleAlerte; change = true; }
 
+    telemetrieRecue = true;
     if (change) statusSale = true;
     return;
   }
@@ -274,7 +298,7 @@ void onMessage(char* topic, byte* payload, unsigned int length) {
 
   if (!strcmp(action, "clim")) {
     bool open = lireBooleen(doc);
-    int angle = doc["angle"] | (open ? 90 : 0);
+    int angle = doc["angle"] | (open ? ANGLE_CLIM_OUVERTE : 0);
     setClim(open, angle);
     montrerPage(0, 4000);
   } else if (!strcmp(action, "servo") || !strcmp(action, "door") || !strcmp(action, "porte")) {
@@ -338,6 +362,11 @@ void maintenirMqtt() {
 // ------------------------------------------------------------------ Setup
 
 void setup() {
+  // Prioritaire des le demarrage : couper tout signal sur le servo (D14 = LOW).
+  pinMode(PIN_SERVO, OUTPUT);
+  digitalWrite(PIN_SERVO, LOW);
+  servoAngle = 0;
+
   Serial.begin(115200);
   delay(200);
 
@@ -368,11 +397,6 @@ void setup() {
   } else {
     Serial.println("LCD absent sur 21/22 (0x27 / 0x3F)");
   }
-
-  volet.setPeriodHertz(50);
-  volet.attach(PIN_SERVO, 500, 2400);
-  volet.write(0);
-  servoAngle = 0;
 
   // LED verte en PWM (0 ou 255) et LED rouge opposee (clim fermee = rouge ON).
   ledcAttach(PIN_LED_GREEN, 5000, 8);
