@@ -544,6 +544,19 @@
             </div>
           </div>
           <div class="group">
+            <div class="gname"><span>Climatisation (scenario)</span><span class="mono" id="clim-lbl">—</span></div>
+            <div class="row">
+              <button id="clim-on">Ouvrir</button>
+              <button id="clim-off">Fermer</button>
+              <button id="silence">Silence</button>
+            </div>
+            <div class="row" style="margin-top:6px">
+              <button data-display="1">Affichage T</button>
+              <button data-display="2">Affichage consigne</button>
+              <button data-display="3">Affichage etat</button>
+            </div>
+          </div>
+          <div class="group">
             <div class="gname"><span>Buzzer</span><span class="mono" id="buzzer-lbl">—</span></div>
             <div class="row"><button id="buzzer">Bip</button></div>
           </div>
@@ -1166,6 +1179,12 @@ $('#threshold-send').addEventListener('click', () => {
   poster('/api/commande', {action:'set_threshold', valeur:Number($('#threshold').value)});
 });
 $('#buzzer').addEventListener('click', () => poster('/api/commande', {action:'buzzer'}));
+$('#clim-on').addEventListener('click', () => poster('/api/commande', {action:'clim', valeur:true}));
+$('#clim-off').addEventListener('click', () => poster('/api/commande', {action:'clim', valeur:false}));
+$('#silence').addEventListener('click', () => poster('/api/commande', {action:'silence'}));
+$$('[data-display]').forEach((b) => {
+  b.addEventListener('click', () => poster('/api/commande', {action:'display', valeur:Number(b.dataset.display)}));
+});
 
 $('#servo').addEventListener('input', (ev) => {
   sliderOccupe = true;

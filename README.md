@@ -128,6 +128,21 @@ Start both Wokwi sims. Publisher logs `MQTT connecte`. Subscriber LCD shows `Sma
 For real ESP32 boards: set `MQTT_HOST` to the PC IP and Wi-Fi credentials in both
 `src/main.cpp`.
 
+### Arduino IDE (real ESP32 hardware, `clim/`)
+
+The `clim/emetteur` and `clim/recepteur` folders open directly in the Arduino IDE.
+
+1. Install the ESP32 board package (Tools > Board > Boards Manager > "esp32").
+2. Open `clim/emetteur/emetteur.ino` or `clim/recepteur/recepteur.ino`.
+3. Install libraries:
+   - emetteur: PubSubClient, ArduinoJson, Adafruit BME280 Library, Adafruit Unified Sensor
+   - recepteur: PubSubClient, ArduinoJson, LiquidCrystal I2C
+4. Select board "ESP32 Dev Module".
+5. Edit `src/main.cpp`: set `WIFI_SSID`, `WIFI_PASS`, `MQTT_HOST`.
+6. Upload both boards.
+
+Current hardware config: SSID `adel`, password `98765431`, MQTT host `172.14.5.4`.
+
 ### Train the AI
 
 After a few minutes of data collection:

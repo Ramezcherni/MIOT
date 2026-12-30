@@ -20,6 +20,7 @@ Variables d'environnement (facultatives) :
 """
 
 import json
+import math
 import os
 import queue
 import random
@@ -41,6 +42,15 @@ except ImportError:  # le serveur fonctionne encore en memoire
     credentials = None
     fb_db = None
 
+try:
+    from sklearn.linear_model import LinearRegression
+    import numpy as np
+    SKLEARN_OK = True
+except ImportError:
+    LinearRegression = None
+    np = None
+    SKLEARN_OK = False
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # Mosquitto tourne sur le PC (voir mosquitto/mosquitto.conf).
@@ -48,6 +58,9 @@ MQTT_HOST = os.environ.get("MQTT_HOST", "127.0.0.1")
 MQTT_PORT = int(os.environ.get("MQTT_PORT", "1883"))
 HTTP_PORT = int(os.environ.get("HTTP_PORT", "5000"))
 DEVICE_ID = os.environ.get("DEVICE_ID", "device01")
+THINGSBOARD_HOST = os.environ.get("THINGSBOARD_HOST", "http://demo.thingsboard.io")
+THINGSBOARD_TOKEN = os.environ.get("THINGSBOARD_TOKEN", "")
+AI_INTERVAL = int(os.environ.get("AI_INTERVAL", "10"))
 
 BASE_TOPIC = f"smartsense/{DEVICE_ID}"
 TOPIC_TELEMETRY = f"{BASE_TOPIC}/telemetry"
@@ -110,6 +123,8 @@ stockage = {
 }
 cloud = None
 file_cloud = queue.Queue()
+thingsboard_queue = queue.Queue()
+thingsboard_status = {"active": bool(THINGSBOARD_TOKEN), "envoyes": 0, "erreur": None, "host": THINGSBOARD_HOST}
 
 
 def heure():
@@ -201,6 +216,177 @@ def boucle_cloud():
         except Exception as erreur:
             with verrou:
                 stockage["erreur"] = str(erreur)[:200]
+
+
+def boucle_thingsboard():
+    """Envoie les donnees a ThingsBoard hors du chemin MQTT/HTTP."""
+    import requests
+
+    while True:
+        element = thingsboard_queue.get()
+        if not THINGSBOARD_TOKEN:
+            continue
+        try:
+            url = f"{THINGSBOARD_HOST.rstrip('/')}/api/v1/{THINGSBOARD_TOKEN}/telemetry"
+            reponse = requests.post(url, json=element.get("payload", {}), timeout=8)
+            if reponse.status_code >= 400:
+                raise RuntimeError(f"HTTP {reponse.status_code}")
+            with verrou:
+                thingsboard_status["envoyes"] += 1
+                thingsboard_status["erreur"] = None
+        except Exception as erreur:
+            with verrou:
+                thingsboard_status["erreur"] = str(erreur)[:200]
+
+
+def enqueue_thingsboard(kind, payload):
+    """Met en file un envoi vers ThingsBoard (sans bloquer)."""
+    if not THINGSBOARD_TOKEN:
+        return
+    thingsboard_queue.put({"kind": kind, "payload": payload or {}})
+
+
+def _cdf_normale(x):
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+
+def generer_ia():
+    """Analyse l'historique et publie un resultat IA detaille sur TOPIC_AI."""
+    with verrou:
+        echantillons = list(historique_capteurs)
+        telemetrie = etat["telemetry"] or {}
+        ia_actuelle = dict(etat["ai"] or {})
+
+    if len(echantillons) < 5:
+        collecte = {"lignes": len(echantillons)}
+        resultat = {
+            "activity": ia_actuelle.get("activity", "inconnue"),
+            "anomaly": bool(ia_actuelle.get("anomaly", False)),
+            "env_anomaly": False,
+            "temperature_prediction": {},
+            "motion_anomaly": {},
+            "recommendations": [],
+            "usage_stats": {},
+            "collecte": collecte,
+            "model": {"charge": False, "temperature_source": "collecte"},
+            "source": "serveur",
+            "updated_at": heure(),
+        }
+        return resultat
+
+    temperatures = [e.get("temperature", 0.0) for e in echantillons]
+    seuils = [e.get("threshold") for e in echantillons if e.get("threshold") is not None]
+    seuil = float(seuils[-1]) if seuils else float(telemetrie.get("threshold") or 24.0)
+    if seuil <= 0:
+        seuil = float(telemetrie.get("threshold") or 24.0)
+
+    n = len(temperatures)
+    xs = list(range(n))
+    try:
+        if SKLEARN_OK:
+            modele = LinearRegression()
+            modele.fit([[x] for x in xs], temperatures)
+            pente = float(modele.coef_[0])
+            intercept = float(modele.intercept_)
+        else:
+            # Regression lineaire manuelle (moindres carres).
+            mx = sum(xs) / n
+            my = sum(temperatures) / n
+            num = sum((x - mx) * (y - my) for x, y in zip(xs, temperatures))
+            den = sum((x - mx) ** 2 for x in xs) or 1.0
+            pente = num / den
+            intercept = my - pente * mx
+        residuals = [temperatures[i] - (intercept + pente * i) for i in range(n)]
+        std = (sum(r * r for r in residuals) / max(1, n - 2)) ** 0.5
+        std = max(std, 0.3)
+        horizon = 15  # echantillons de 2 s = 30 s
+        x_futur = n - 1 + horizon
+        predite = intercept + pente * x_futur
+        tendance_par_min = pente * 30.0  # 30 echantillons par minute
+        # Probabilite de depasser le seuil (loi normale sur la prediction).
+        z = (seuil - predite) / std
+        proba = 1.0 - _cdf_normale(z)
+        proba = max(0.0, min(1.0, proba))
+        depassement = bool(predite > seuil)
+        courante = float(temperatures[-1])
+        anomalie_env = bool(courante > seuil + 1.0 or abs(temperatures[-1] - temperatures[-2]) > 2.0)
+        anomalie = bool(ia_actuelle.get("anomaly", False) or anomalie_env)
+
+        recommendations = []
+        if depassement:
+            recommendations.append({
+                "priorite": 1,
+                "titre": "Risque de depassement du seuil",
+                "message": f"Temperature prevue {predite:.1f} C > seuil {seuil:.1f} C dans ~30 s.",
+                "commande": {"action": "clim", "value": True},
+            })
+        if courante > seuil:
+            recommendations.append({
+                "priorite": 2,
+                "titre": "Ouvrir la climatisation",
+                "message": "La temperature actuelle depasse le seuil configure.",
+                "commande": {"action": "clim", "value": True},
+            })
+        if seuil < 22.0:
+            recommendations.append({
+                "priorite": 2,
+                "titre": "Seuil bas (< 22 C)",
+                "message": "La consigne est inferieure a la norme de 22 C.",
+                "commande": {"action": "set_threshold", "value": 22.0},
+            })
+        if not recommendations:
+            recommendations.append({
+                "priorite": 3,
+                "titre": "Conditions normales",
+                "message": "Aucune action requise, surveillance continue.",
+                "commande": None,
+            })
+
+        resultat = {
+            "activity": ia_actuelle.get("activity", "inconnue"),
+            "anomaly": anomalie,
+            "env_anomaly": anomalie_env,
+            "temperature_prediction": {
+                "predicted_temperature": round(predite, 2),
+                "threshold": round(seuil, 2),
+                "exceeds_threshold": depassement,
+                "probability": round(proba, 4),
+                "horizon_s": 30,
+                "mode": "modele" if SKLEARN_OK else "regle",
+                "source": "historique",
+                "trend_per_min": round(tendance_par_min, 2),
+                "current_temperature": round(courante, 2),
+            },
+            "motion_anomaly": {},
+            "recommendations": recommendations,
+            "usage_stats": {},
+            "collecte": {"lignes": n},
+            "model": {"charge": True, "temperature_source": "LinearRegression" if SKLEARN_OK else "moindres_carres"},
+            "source": "serveur",
+            "updated_at": heure(),
+        }
+        return resultat
+    except Exception:
+        return None
+
+
+def boucle_ai():
+    """Genere et publie un resultat IA periodiquement."""
+    while True:
+        try:
+            resultat = generer_ia()
+            if resultat is not None:
+                # Publier sur MQTT (topic ai) via le client deja connecte.
+                if client.is_connected():
+                    client.publish(TOPIC_AI, json.dumps(resultat, ensure_ascii=False))
+                with verrou:
+                    etat["ai"] = fusionner_ai(etat["ai"], resultat)
+                    compteurs["ai"] += 1
+                journaliser("ai", "IA serveur : prediction publiee", resultat)
+                enqueue_thingsboard("ai", resultat)
+        except Exception as erreur:
+            print(f"[AI] erreur : {erreur}")
+        time.sleep(AI_INTERVAL)
 
 
 def persister(kind, message, donnees):
@@ -308,6 +494,26 @@ def envoyer_commande(action, angle=None, valeur=None, mode=None, origine="dashbo
         except (TypeError, ValueError):
             return False, "seuil invalide"
         ordre = {"action": "set_threshold", "value": max(15.0, min(40.0, seuil))}
+    elif action in ("clim", "climatiseur", "climate"):
+        ouvert = True
+        if valeur is not None:
+            if isinstance(valeur, bool):
+                ouvert = valeur
+            else:
+                try:
+                    ouvert = bool(int(valeur))
+                except (TypeError, ValueError):
+                    s = str(valeur).lower()
+                    ouvert = s in ("1", "true", "on", "oui", "open", "ouvrir")
+        ordre = {"action": "clim", "value": ouvert, "angle": 90 if ouvert else 0}
+    elif action in ("silence", "mute"):
+        ordre = {"action": "silence"}
+    elif action in ("display", "page", "affichage"):
+        try:
+            page = int(valeur if valeur is not None else angle if angle is not None else 0)
+        except (TypeError, ValueError):
+            page = 0
+        ordre = {"action": "display", "page": max(0, min(3, page))}
     elif action == "buzzer":
         ordre = {"action": "buzzer"}
     elif action == "mode":
@@ -486,6 +692,7 @@ def on_message(client, userdata, msg):
                     "anomaly": bool(data.get("ai_anomaly", False)),
                 }
             )
+        enqueue_thingsboard("telemetry", data)
         return
 
     if msg.topic == TOPIC_ALERT:
@@ -508,6 +715,7 @@ def on_message(client, userdata, msg):
                     }
                 )
         journaliser("alert", f"Alerte {type_alerte or '?'} : {message}", data)
+        enqueue_thingsboard("alert", data)
         return
 
     if msg.topic == TOPIC_STATUS:
@@ -530,9 +738,11 @@ def on_message(client, userdata, msg):
                     "ON" if data.get("buzzer") else "OFF",
                     data.get("alert") or "aucune",
                 ),
-                data,
+                                data,
             )
+        enqueue_thingsboard("status", data)
         return
+
 
     if msg.topic == TOPIC_AI:
         with verrou:
@@ -552,6 +762,7 @@ def on_message(client, userdata, msg):
             ),
             data,
         )
+        enqueue_thingsboard("ai", data)
         return
 
     if msg.topic == TOPIC_COMMAND:
@@ -604,6 +815,7 @@ def api_etat():
         echantillons = list(historique_capteurs)
         evts = list(evenements)
         liste_alertes = list(alertes)
+        tb = dict(thingsboard_status)
 
     return jsonify(
         {
@@ -620,6 +832,7 @@ def api_etat():
                 },
             },
             "stockage": store,
+            "thingsboard": tb,
             "sensors": telemetrie,
             "status": statut,
             "alert": alerte,
@@ -714,6 +927,8 @@ def demarrer_mqtt():
 if __name__ == "__main__":
     initialiser_firebase()
     threading.Thread(target=boucle_cloud, daemon=True).start()
+    threading.Thread(target=boucle_thingsboard, daemon=True).start()
+    threading.Thread(target=boucle_ai, daemon=True).start()
     demarrer_mqtt()
     print(f"Tableau de bord : http://localhost:{HTTP_PORT}")
     app.run(host="0.0.0.0", port=HTTP_PORT, threaded=True)
