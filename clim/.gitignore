@@ -1,0 +1,15 @@
+# Logs
+*.err
+*.log
+
+# Python
+__pycache__/
+*.pyc
+
+# Secrets
+miot-eb044-firebase-adminsdk-fbsvc-64aaddc1cb.json
+thingsboard-token.txt
+
+# OS
+.DS_Store
+Thumbs.db

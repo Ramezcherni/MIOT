@@ -28,18 +28,18 @@
 #endif
 
 // ------------------------------------------------------------------ Reseau
-// Configuration Wi-Fi / MQTT. Modifiez ces 3 lignes pour votre materiel :
-//   - WIFI_SSID : nom de votre reseau Wi-Fi
-//   - WIFI_PASS : mot de passe Wi-Fi (laisser "" si reseau ouvert)
-//   - MQTT_HOST : adresse IP du PC qui fait tourner Mosquitto (ex: "192.168.1.10")
-// Simulation Wokwi : garder "Wokwi-GUEST" / "" / "host.wokwi.internal".
-const char* WIFI_SSID = "adel";
-const char* WIFI_PASS = "98765431";
-const char* MQTT_HOST = "172.14.5.4";
+// Wokwi : "Wokwi-GUEST" + "host.wokwi.internal" (passerelle Wokwi vers le PC).
+const char* WIFI_SSID = "Orange-1607";
+const char* WIFI_PASS = "E3HM6N7eBqH";
+const char* MQTT_HOST = "192.168.1.109";
 const uint16_t MQTT_PORT = 1883;
 const char* DEVICE_ID = "device01";
 const char* CLIENT_ID = "smartsense-clim-emetteur";
-
+// ------------------------------------------------------------------ ThingsBoard (MQTT direct)
+const char* TB_HOST = "mqtt.eu.thingsboard.cloud";
+const uint16_t TB_PORT = 1883;
+const char* TB_TOKEN = "gJ9z0dRCMFe8gFvK0XwW";
+const char* TB_TOPIC_TELEMETRY = "v1/devices/me/telemetry";
 // ------------------------------------------------------------------ Topics
 const char* TOPIC_TELEMETRY = "smartsense/device01/telemetry";
 const char* TOPIC_ALERT     = "smartsense/device01/alert";
@@ -58,6 +58,8 @@ const int CONSIGNE_MAX = 30;
 // ------------------------------------------------------------------ Objets
 WiFiClient net;
 PubSubClient mqtt(net);
+WiFiClient netTB;
+PubSubClient mqttTB(netTB);
 #if HAS_BME_LIB
 Adafruit_BME280 bme;
 #endif
@@ -99,6 +101,7 @@ bool demandeMajAlertes = false;
 unsigned long dernierTelemetry = 0;
 unsigned long dernierCapteur = 0;
 unsigned long dernierEssaiMqtt = 0;
+unsigned long dernierEssaiTb = 0;
 unsigned long dernierIrMs = 0;
 int dernierConsignePubliee = -1;
 
@@ -495,6 +498,29 @@ void maintenirMqtt() {
   connecterMqtt();
 }
 
+void connecterMqttTB() {
+  Serial.print("Connexion ThingsBoard ");
+  Serial.print(TB_HOST);
+  Serial.println("...");
+  if (mqttTB.connect("smartsense-clim-emetteur-tb", TB_TOKEN, "")) {
+    Serial.println("ThingsBoard connecte");
+  } else {
+    Serial.print("Echec ThingsBoard, rc=");
+    Serial.println(mqttTB.state());
+  }
+}
+
+void maintenirMqttTB() {
+  if (mqttTB.connected()) {
+    mqttTB.loop();
+    return;
+  }
+  unsigned long maintenant = millis();
+  if (maintenant - dernierEssaiTb < 5000) return;
+  dernierEssaiTb = maintenant;
+  connecterMqttTB();
+}
+
 void publierTelemetry() {
   if (!mqtt.connected()) return;
   JsonDocument doc;
@@ -516,6 +542,9 @@ void publierTelemetry() {
   char buf[400];
   serializeJson(doc, buf);
   mqtt.publish(TOPIC_TELEMETRY, buf);
+  if (mqttTB.connected()) {
+    mqttTB.publish(TB_TOPIC_TELEMETRY, buf);
+  }
   dernierConsignePubliee = consigne;
 }
 
@@ -534,15 +563,9 @@ void setup() {
 
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   Serial.print("WiFi");
-  unsigned long wifiDebut = millis();
   while (WiFi.status() != WL_CONNECTED) {
     delay(400);
     Serial.print(".");
-    if (millis() - wifiDebut > 20000) {
-      Serial.println();
-      Serial.println("WiFi non connecte. Verifiez WIFI_SSID / WIFI_PASS.");
-      wifiDebut = millis();
-    }
   }
   Serial.println();
   Serial.print("IP : ");
@@ -554,10 +577,15 @@ void setup() {
   mqtt.setBufferSize(4096);
   mqtt.setKeepAlive(30);
 
+  mqttTB.setServer(TB_HOST, TB_PORT);
+  mqttTB.setBufferSize(4096);
+  mqttTB.setKeepAlive(30);
+
   lirePotentiometre();
   lireCapteurs();
   majAlertes();
   connecterMqtt();
+  connecterMqttTB();
 
   Serial.println("Emetteur clim pret");
 }
@@ -566,6 +594,7 @@ void setup() {
 
 void loop() {
   maintenirMqtt();
+  maintenirMqttTB();
   unsigned long maintenant = millis();
 
   if (demandeMajAlertes) {

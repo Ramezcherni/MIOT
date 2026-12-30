@@ -54,12 +54,22 @@ except ImportError:
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # Mosquitto tourne sur le PC (voir mosquitto/mosquitto.conf).
-MQTT_HOST = os.environ.get("MQTT_HOST", "127.0.0.1")
+MQTT_HOST = os.environ.get("MQTT_HOST", "192.168.1.109")
 MQTT_PORT = int(os.environ.get("MQTT_PORT", "1883"))
 HTTP_PORT = int(os.environ.get("HTTP_PORT", "5000"))
 DEVICE_ID = os.environ.get("DEVICE_ID", "device01")
-THINGSBOARD_HOST = os.environ.get("THINGSBOARD_HOST", "http://demo.thingsboard.io")
-THINGSBOARD_TOKEN = os.environ.get("THINGSBOARD_TOKEN", "")
+def _lire_fichier_texte(nom):
+    chemin = os.path.join(BASE_DIR, nom)
+    if os.path.isfile(chemin):
+        try:
+            with open(chemin, encoding="utf-8") as f:
+                return f.read().strip()
+        except OSError:
+            return None
+    return None
+
+THINGSBOARD_HOST = os.environ.get("THINGSBOARD_HOST") or _lire_fichier_texte("thingsboard-host.txt") or "http://demo.thingsboard.io"
+THINGSBOARD_TOKEN = os.environ.get("THINGSBOARD_TOKEN") or _lire_fichier_texte("thingsboard-token.txt") or ""
 AI_INTERVAL = int(os.environ.get("AI_INTERVAL", "10"))
 
 BASE_TOPIC = f"smartsense/{DEVICE_ID}"
@@ -470,7 +480,7 @@ def publier(topic, charge):
 
 def envoyer_commande(action, angle=None, valeur=None, mode=None, origine="dashboard"):
     """Valide puis publie un ordre sur smartsense/device01/command."""
-    if action in ("light", "lampe", "led"):
+    if action in ("light", "lampe", "led", "leds"):
         if valeur is None:
             valeur = True
         ordre = {"action": "light", "value": bool(valeur)}

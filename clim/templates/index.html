@@ -517,6 +517,7 @@
             <div class="row">
               <button id="light-on">Allumer</button>
               <button id="light-off">Éteindre</button>
+              <button id="light-auto">Auto</button>
             </div>
             <div class="row" style="margin-top:6px">
               <input type="range" id="brightness" min="0" max="100" step="1" value="0" aria-label="Luminosité de la lampe">
@@ -1161,6 +1162,7 @@ $('#mode-auto').addEventListener('click', () => poster('/api/commande', {action:
 $('#mode-manual').addEventListener('click', () => poster('/api/commande', {action:'mode', mode:'manual'}));
 $('#light-on').addEventListener('click', () => poster('/api/commande', {action:'light', valeur:true}));
 $('#light-off').addEventListener('click', () => poster('/api/commande', {action:'light', valeur:false}));
+$('#light-auto').addEventListener('click', () => poster('/api/commande', {action:'led_normal'}));
 $('#brightness').addEventListener('input', (ev) => {
   brightnessOccupe = true;
   $('#light-lbl').textContent = ev.target.value + '%';

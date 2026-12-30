@@ -7,8 +7,7 @@
 // 3. Install these libraries (Sketch > Include Library > Manage Libraries):
 //    - PubSubClient (by Nick O'Leary)
 //    - ArduinoJson (by Benoit Blanchon)
-//    - Adafruit BME280 Library
-//    - Adafruit Unified Sensor
+//    - Adafruit BME280 Library (by Adafruit) [optional, fallback exists]
 // 4. Select board "ESP32 Dev Module".
 // 5. Edit src/main.cpp: set WIFI_SSID, WIFI_PASS and MQTT_HOST (your PC IP).
 // 6. Upload.

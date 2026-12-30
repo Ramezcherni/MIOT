@@ -130,7 +130,7 @@ def traiter(conn, adresse):
                 proto, i = lire_chaine(corps, 0)
                 niveau = corps[i]
                 flags = corps[i + 1]
-                i += 3
+                i += 4
                 client_id, i = lire_chaine(corps, i)
                 if flags & 0x04:
                     will_topic, i = lire_chaine(corps, i)

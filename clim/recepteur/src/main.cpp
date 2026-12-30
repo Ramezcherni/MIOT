@@ -32,12 +32,17 @@
 //   - WIFI_PASS : mot de passe Wi-Fi (laisser "" si reseau ouvert)
 //   - MQTT_HOST : adresse IP du PC qui fait tourner Mosquitto (ex: "192.168.1.10")
 // Simulation Wokwi : garder "Wokwi-GUEST" / "" / "host.wokwi.internal".
-const char* WIFI_SSID = "adel";
-const char* WIFI_PASS = "98765431";
-const char* MQTT_HOST = "172.14.5.4";
+const char* WIFI_SSID = "Orange-1607";
+const char* WIFI_PASS = "E3HM6N7eBqH";
+const char* MQTT_HOST = "192.168.1.109";
 const uint16_t MQTT_PORT = 1883;
 const char* DEVICE_ID = "device01";
 const char* CLIENT_ID = "smartsense-clim-recepteur";
+// ------------------------------------------------------------------ ThingsBoard (MQTT direct, meme noeud que l'emetteur)
+const char* TB_HOST = "mqtt.eu.thingsboard.cloud";
+const uint16_t TB_PORT = 1883;
+const char* TB_TOKEN = "gJ9z0dRCMFe8gFvK0XwW";
+const char* TB_TOPIC_TELEMETRY = "v1/devices/me/telemetry";
 
 // ------------------------------------------------------------------ Topics
 const char* TOPIC_TELEMETRY = "smartsense/device01/telemetry";
@@ -72,6 +77,8 @@ const unsigned long STATUS_PERIODE_MS = 5000;
 // ------------------------------------------------------------------ Objets
 WiFiClient net;
 PubSubClient mqtt(net);
+WiFiClient netTB;
+PubSubClient mqttTB(netTB);
 LiquidCrystal_I2C lcd27(0x27, 16, 2);
 LiquidCrystal_I2C lcd3F(0x3F, 16, 2);
 LiquidCrystal_I2C* lcd = &lcd27;
@@ -88,6 +95,7 @@ String alerteDistante = "";
 // ------------------------------------------------------------------ Etat local
 bool climOn = false;
 bool modeAuto = true;
+int ledForce = -1; // -1 = normal (clim), 1 = les deux LEDs ON, 0 = les deux LEDs OFF
 int angleVolet = 0;
 int affichage = 0;
 
@@ -96,6 +104,7 @@ unsigned long dernierIrMs = 0;
 unsigned long dernierLcd = 0;
 unsigned long dernierStatus = 0;
 unsigned long dernierEssaiMqtt = 0;
+unsigned long dernierEssaiTb = 0;
 uint32_t dernierCode = 0;
 bool statusSale = false;
 bool alerteBassePubliee = false;
@@ -229,7 +238,12 @@ bool alerteTempBasse() {
 
 void appliquerSorties() {
   // LED verte allumee si clim ouverte.
-  digitalWrite(PIN_LED_VERTE, climOn ? HIGH : LOW);
+  if (ledForce >= 0) {
+    digitalWrite(PIN_LED_VERTE, ledForce ? HIGH : LOW);
+    digitalWrite(PIN_LED_ROUGE, ledForce ? HIGH : LOW);
+  } else {
+    digitalWrite(PIN_LED_VERTE, climOn ? HIGH : LOW);
+  }
   // Ventilateur : commande via relais/transistor sur D32 (HIGH = ON, LOW = OFF).
   digitalWrite(PIN_VENTILO, climOn ? HIGH : LOW);
 
@@ -289,8 +303,13 @@ void afficher() {
 
 void setClim(bool ouverte, int angle = -1, bool avecBip = false) {
   climOn = ouverte;
+  // Appliquer les sorties tout de suite : le ventilateur DC reste en marche
+  // pendant et apres l'ouverture du servo.
+  appliquerSorties();
   int cible = ouverte ? (angle > 0 ? angle : ANGLE_CLIM_OUVERTE) : 0;
   definirServo(cible);
+  // Reappliquer apres le mouvement du servo (le pulse est bloquant).
+  appliquerSorties();
   if (ouverte) {
     if (avecBip) bip(BUZZER_CLIM_ON_MS);
   } else {
@@ -300,7 +319,7 @@ void setClim(bool ouverte, int angle = -1, bool avecBip = false) {
   statusSale = true;
 }
 
-bool lireBooleen(JsonDocument& doc) {
+bool lireBooleen(JsonVariant doc) {
   if (!doc["value"].isNull()) {
     if (doc["value"].is<bool>()) return doc["value"].as<bool>();
     if (doc["value"].is<long>()) return doc["value"].as<long>() != 0;
@@ -421,7 +440,7 @@ void publierStatus() {
   doc["consigne"] = consigne;
   doc["servo"] = angleVolet;
   doc["door"] = angleVolet > 0 ? "OPEN" : "CLOSED";
-  doc["light"] = climOn;
+  doc["light"] = (ledForce >= 0) ? (ledForce == 1) : climOn;
   doc["brightness"] = climOn ? 100 : 0;
   doc["pot_brightness"] = luminositePot;
   bool buzzerLogique = basse || (buzzerJusqu != 0 && (long)(millis() - buzzerJusqu) < 0);
@@ -434,6 +453,9 @@ void publierStatus() {
   char buf[640];
   serializeJson(doc, buf);
   mqtt.publish(TOPIC_STATUS, buf, true);
+  if (mqttTB.connected()) {
+    mqttTB.publish(TB_TOPIC_TELEMETRY, buf);
+  }
   dernierStatus = millis();
   statusSale = false;
 }
@@ -499,6 +521,14 @@ void onMessage(char* topic, byte* payload, unsigned int length) {
   } else if (!strcmp(action, "display")) {
     int page = doc["page"] | doc["value"] | 0;
     affichage = constrain(page, 0, 3);
+  } else if (!strcmp(action, "light") || !strcmp(action, "lampe") ||
+             !strcmp(action, "led") || !strcmp(action, "leds")) {
+    bool on = lireBooleen(doc);
+    ledForce = on ? 1 : 0;
+    Serial.println(on ? "LEDs ON (vertes + rouge)" : "LEDs OFF");
+  } else if (!strcmp(action, "led_normal") || !strcmp(action, "led_auto")) {
+    ledForce = -1;
+    Serial.println("LEDs retour au mode clim");
   } else if (!strcmp(action, "mode")) {
     const char* m = doc["mode"] | doc["valeur"] | "auto";
     modeAuto = strcmp(m, "manual") != 0;
@@ -547,6 +577,146 @@ void maintenirMqtt() {
   connecterMqtt();
 }
 
+void onMessageTB(char* topic, byte* payload, unsigned int length) {
+  // Topic: v1/devices/me/rpc/request/<request_id>
+  String t = String(topic);
+  int idx = t.lastIndexOf('/');
+  if (idx < 0) return;
+  String reqId = t.substring(idx + 1);
+
+  JsonDocument doc;
+  if (deserializeJson(doc, payload, length)) return;
+  const char* method = doc["method"] | "";
+  JsonVariant params = doc["params"];
+
+  Serial.print("RPC TB : ");
+  Serial.println(method);
+
+  bool ok = true;
+  String reponse = "{}";
+
+  if (!strcmp(method, "clim") || !strcmp(method, "climatiseur")) {
+    bool ouvert = false;
+    if (params.is<bool>()) ouvert = params.as<bool>();
+    else if (params.is<long>()) ouvert = params.as<long>() != 0;
+    else if (params.is<JsonObject>()) {
+      ouvert = lireBooleen(params);
+    } else if (params.is<const char*>()) {
+      String s = params.as<const char*>(); s.toLowerCase();
+      ouvert = s == "1" || s == "true" || s == "on" || s == "open";
+    }
+    setClim(ouvert, ouvert ? ANGLE_CLIM_OUVERTE : 0, ouvert);
+    reponse = String("{\"clim\":") + (ouvert ? "true" : "false") + "}";
+  } else if (!strcmp(method, "openClim") || !strcmp(method, "ouvrirClim")) {
+    setClim(true, ANGLE_CLIM_OUVERTE, true);
+    reponse = "{\"clim\":true}";
+  } else if (!strcmp(method, "closeClim") || !strcmp(method, "fermerClim")) {
+    setClim(false);
+    reponse = "{\"clim\":false}";
+  } else if (!strcmp(method, "servo") || !strcmp(method, "door") || !strcmp(method, "porte")) {
+    int angle = 0;
+    if (params.is<long>() || params.is<int>()) angle = params.as<int>();
+    else if (params.is<float>()) angle = (int)round(params.as<float>());
+    else if (params.is<JsonObject>()) angle = params["angle"] | params["value"] | 0;
+    angle = constrain(angle, 0, 180);
+    setClim(angle > 0, angle, false);
+    reponse = String("{\"servo\":") + angle + "}";
+  } else if (!strcmp(method, "light") || !strcmp(method, "lampe") || !strcmp(method, "led") || !strcmp(method, "leds")) {
+    bool on = false;
+    if (params.is<bool>()) on = params.as<bool>();
+    else if (params.is<long>()) on = params.as<long>() != 0;
+    else if (params.is<JsonObject>()) on = lireBooleen(params);
+    ledForce = on ? 1 : 0;
+    appliquerSorties();
+    statusSale = true;
+    reponse = String("{\"light\":") + (on ? "true" : "false") + "}";
+  } else if (!strcmp(method, "led_normal") || !strcmp(method, "led_auto")) {
+    ledForce = -1;
+    appliquerSorties();
+    statusSale = true;
+    reponse = "{\"led\":\"auto\"}";
+  } else if (!strcmp(method, "display") || !strcmp(method, "affichage")) {
+    int page = 0;
+    if (params.is<long>() || params.is<int>()) page = params.as<int>();
+    else if (params.is<JsonObject>()) page = params["page"] | params["value"] | 0;
+    affichage = constrain(page, 0, 3);
+    afficher();
+    statusSale = true;
+    reponse = String("{\"display\":") + affichage + "}";
+  } else if (!strcmp(method, "silence") || !strcmp(method, "mute")) {
+    silencieux();
+    afficher();
+    statusSale = true;
+    reponse = "{\"silence\":true}";
+  } else if (!strcmp(method, "buzzer") || !strcmp(method, "bip")) {
+    bip(300);
+    statusSale = true;
+    reponse = "{\"buzzer\":true}";
+  } else if (!strcmp(method, "mode")) {
+    const char* m = "auto";
+    if (params.is<const char*>()) m = params.as<const char*>();
+    else if (params.is<JsonObject>()) { const char* mm = params["mode"] | params["value"]; if (mm) m = mm; }
+    modeAuto = strcmp(m, "manual") != 0;
+    statusSale = true;
+    reponse = String("{\"mode\":\"") + m + "\"}";
+  } else if (!strcmp(method, "set_threshold") || !strcmp(method, "setThreshold") || !strcmp(method, "threshold") || !strcmp(method, "seuil")) {
+    float val = consigne;
+    if (params.is<float>() || params.is<double>()) val = params.as<float>();
+    else if (params.is<long>() || params.is<int>()) val = (float)params.as<int>();
+    else if (params.is<JsonObject>()) val = params["value"] | params["valeur"] | params["threshold"] | consigne;
+    int nouvelle = constrain((int)round(val), 16, 30);
+    consigne = nouvelle;
+    statusSale = true;
+    // Relayer a l'emetteur via le broker local.
+    if (mqtt.connected()) {
+      JsonDocument d;
+      d["action"] = "set_threshold";
+      d["value"] = nouvelle;
+      char buf[120];
+      serializeJson(d, buf);
+      mqtt.publish(TOPIC_COMMAND, buf);
+    }
+    reponse = String("{\"threshold\":") + nouvelle + "}";
+  } else {
+    ok = false;
+    reponse = "{\"error\":\"unknown method\"}";
+  }
+
+  appliquerSorties();
+  afficher();
+  publierStatus();
+
+  // Repondre a ThingsBoard.
+  String topicResp = "v1/devices/me/rpc/response/" + reqId;
+  mqttTB.publish(topicResp.c_str(), reponse.c_str());
+  Serial.print("RPC reponse : ");
+  Serial.println(reponse);
+}
+
+void connecterMqttTB() {
+  Serial.print("Connexion ThingsBoard ");
+  Serial.print(TB_HOST);
+  Serial.println("...");
+  if (mqttTB.connect("smartsense-clim-recepteur-tb", TB_TOKEN, "")) {
+    Serial.println("ThingsBoard connecte");
+    mqttTB.subscribe("v1/devices/me/rpc/request/+");
+  } else {
+    Serial.print("Echec ThingsBoard, rc=");
+    Serial.println(mqttTB.state());
+  }
+}
+
+void maintenirMqttTB() {
+  if (mqttTB.connected()) {
+    mqttTB.loop();
+    return;
+  }
+  unsigned long maintenant = millis();
+  if (maintenant - dernierEssaiTb < 5000) return;
+  dernierEssaiTb = maintenant;
+  connecterMqttTB();
+}
+
 // ------------------------------------------------------------------ Setup
 
 void setup() {
@@ -590,6 +760,10 @@ void setup() {
     lcd->init();
     lcd->backlight();
     lcd->clear();
+    lcd->setCursor(0, 0);
+    lcd->print("Bonjour");
+    delay(1500);
+    lcd->clear();
   } else {
     Serial.println("LCD absent sur 21/22 (0x27 / 0x3F)");
   }
@@ -615,9 +789,15 @@ void setup() {
   mqtt.setBufferSize(1024);
   mqtt.setKeepAlive(30);
 
+  mqttTB.setServer(TB_HOST, TB_PORT);
+  mqttTB.setCallback(onMessageTB);
+  mqttTB.setBufferSize(1024);
+  mqttTB.setKeepAlive(30);
+
   appliquerSorties();
   afficher();
   connecterMqtt();
+  connecterMqttTB();
 
   // Petit test au demarrage (aller-retour court) pour verifier le cablage du servo.
   Serial.println("Test servo (flick)...");
@@ -632,6 +812,7 @@ void setup() {
 
 void loop() {
   maintenirMqtt();
+  maintenirMqttTB();
 
   uint32_t edges = irEdgeCount;
   if (edges != lastIrEdgeSeen) {
